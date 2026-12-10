@@ -13,27 +13,12 @@ using MegaCrit.Sts2.Core.Models;
 
 namespace STS2EditorMobile;
 
-public sealed class CardPatch
-{
-    /// <summary>"card" | "relic" | "potion" | "event". Defaults to card.</summary>
-    public string kind { get; set; } = "card";
-    public string id { get; set; } = "";
-    public int? cost { get; set; }
-    public Dictionary<string, double> vars { get; set; } = new();
-    public string? description { get; set; }
-}
-
-public sealed class PatchFile
-{
-    public string format { get; set; } = "sts2em-patches/1";
-    public List<CardPatch> cards { get; set; } = new();
-}
-
 public sealed class Entry
 {
     public string Kind = "card";
     public string Id = "";
     public string Title = "";
+    public bool IsOriginal;
     public AbstractModel? Model;
 }
 
@@ -133,16 +118,6 @@ public static class Patches
         }
         catch { }
         return list;
-    }
-
-    public static void SetVar(object model, string name, decimal value)
-    {
-        try
-        {
-            var v = FindVar(model, name);
-            if (v != null) v.BaseValue = value;
-        }
-        catch (Exception e) { ModEntry.Say("PATCH set var failed: " + e.Message); }
     }
 
     public static string StrProp(object model, string name)
@@ -258,31 +233,61 @@ public static class Patches
     /// Game text is not stored on the model: LocString is a (table,key) pointer, so the write has to land
     /// in LocManager's translation dictionary.
     /// </summary>
-    public static bool OverrideDescription(object model, string text)
+    static LegacyPatchPolicy.Field<string>? DescriptionField(object model)
     {
         try
         {
             var ls = DescStringOf(model);
-            if (ls == null) { ModEntry.Say("PATCH desc: model has no LocString"); return false; }
-
+            var reread = DescStringOf(model);
+            if (ls == null || reread == null || ls.LocTable != reread.LocTable || ls.LocEntryKey != reread.LocEntryKey)
+                return null;
             var table = LocManager.Instance?.GetTable(ls.LocTable);
-            if (table == null) { ModEntry.Say("PATCH desc: table not found: " + ls.LocTable); return false; }
-
-            if (TransField?.GetValue(table) is Dictionary<string, string> dict)
-            {
-                dict[ls.LocEntryKey] = text;
-                ModEntry.Say($"PATCH desc override {ls.LocTable}/{ls.LocEntryKey} = {text}");
-                return true;
-            }
-            ModEntry.Say("PATCH desc: _translations field not reachable");
-            return false;
+            if (table != null && TransField?.GetValue(table) is Dictionary<string, string> dict
+                && dict.TryGetValue(ls.LocEntryKey, out var previous))
+                return new(previous, value => dict[ls.LocEntryKey] = value);
         }
-        catch (Exception e)
-        {
-            ModEntry.Say("PATCH desc override failed: " + e.GetType().Name + ": " + e.Message);
-            return false;
-        }
+        catch { }
+        return null;
     }
+
+    static bool IsOriginal(AbstractModel model) => model.GetType().Assembly == typeof(CardModel).Assembly;
+
+    internal static LegacyPatchPolicy.Fields EditableFields(string kind, AbstractModel model)
+    {
+        var vars = new Dictionary<string, LegacyPatchPolicy.Field<decimal>>(StringComparer.OrdinalIgnoreCase);
+        if (!LegacyPatchPolicy.EditableKind(kind) || !IsOriginal(model))
+            return new(null, vars, null);
+
+        // Reject transient/copy-on-read values. Setting them would appear to save but
+        // would not update the canonical DynamicVar the model uses.
+        foreach (var group in VarsOf(model).GroupBy(x => x.name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() != 1) continue;
+            try
+            {
+                var target = FindVar(model, group.Key);
+                if (target != null && ReferenceEquals(target, FindVar(model, group.Key)))
+                    vars.Add(group.Key, new(target.BaseValue, value => target.BaseValue = value));
+            }
+            catch { }
+        }
+
+        LegacyPatchPolicy.Field<int>? cost = null;
+        if (kind == "card" && model is CardModel card && CostField is { IsInitOnly: false } field)
+        {
+            try
+            {
+                if (field.GetValue(card) is int value)
+                    cost = new(value, edited => { field.SetValue(card, edited); card.InvokeEnergyCostChanged(); });
+            }
+            catch { }
+        }
+        return new(cost, vars, DescriptionField(model));
+    }
+
+    internal static string Preview(AbstractModel model, string raw, IReadOnlyDictionary<string, decimal> values) =>
+        string.IsNullOrEmpty(raw) ? DescOf(model) : Placeholder.Replace(raw, m =>
+            values.TryGetValue(m.Groups[1].Value, out var value) ? value.ToString() : m.Value);
 
     public static string IdOf(AbstractModel c)
     {
@@ -300,16 +305,6 @@ public static class Patches
         try { return (int)(CanonicalCostField?.GetValue(card) ?? GetCost(card)); } catch { return GetCost(card); }
     }
 
-    public static void SetCost(CardModel card, int value)
-    {
-        try
-        {
-            CostField?.SetValue(card, value);
-            card.InvokeEnergyCostChanged();
-        }
-        catch (Exception e) { ModEntry.Say("PATCH set cost failed: " + e.Message); }
-    }
-
     // ---------- collections ----------
 
     public static List<Entry> Collect(string kind)
@@ -322,14 +317,16 @@ public static class Patches
                 "relic" => ModelDb.AllRelics ?? Enumerable.Empty<RelicModel>(),
                 "potion" => ModelDb.AllPotions ?? Enumerable.Empty<PotionModel>(),
                 "event" => ModelDb.AllEvents ?? Enumerable.Empty<EventModel>(),
-                _ => ModelDb.AllCards ?? Enumerable.Empty<CardModel>(),
+                "card" => ModelDb.AllCards ?? Enumerable.Empty<CardModel>(),
+                "character" => ModelDb.AllCharacters ?? Enumerable.Empty<CharacterModel>(),
+                _ => Enumerable.Empty<AbstractModel>(),
             };
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var m in src)
+            foreach (var m in src.OrderByDescending(IsOriginal))
             {
                 var id = IdOf(m);
                 if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
-                list.Add(new Entry { Kind = kind, Id = id, Title = TitleOf(m), Model = m });
+                list.Add(new Entry { Kind = kind, Id = id, Title = TitleOf(m), Model = m, IsOriginal = IsOriginal(m) });
             }
         }
         catch (Exception e) { ModEntry.Say("PATCH collect failed: " + kind + " " + e.Message); }
@@ -357,62 +354,27 @@ public static class Patches
     public static int Apply(PatchFile pf)
     {
         int applied = 0;
-        try
+        foreach (var category in pf.cards.GroupBy(LegacyPatchPolicy.KindOf))
         {
-            if (pf.cards.Count == 0) return 0;
-
-            foreach (var p in pf.cards)
+            var kind = category.Key;
+            var originals = Collect(kind).Where(e => e.IsOriginal).ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var group in category.GroupBy(p => p.id, StringComparer.OrdinalIgnoreCase))
             {
-                var model = Resolve(p.kind, p.id);
-                if (model == null)
+                var p = group.First();
+                try
                 {
-                    ModEntry.Say($"PATCH miss: {p.kind} '{p.id}' not found");
-                    continue;
+                    if (!LegacyPatchPolicy.EditableKind(kind)) throw new InvalidDataException("此类原版模型只读或不支持。");
+                    if (group.Skip(1).Any()) throw new InvalidDataException("重复补丁 ID。");
+                    if (!originals.TryGetValue(p.id, out var entry) || entry.Model == null)
+                        throw new InvalidDataException("找不到原版模型的精确 ID。");
+                    var writes = LegacyPatchPolicy.Plan(p, EditableFields(kind, entry.Model));
+                    LegacyPatchPolicy.Commit(writes);
+                    if (writes.Count > 0) applied++;
                 }
-
-                int n = 0;
-                if (p.cost.HasValue && model is CardModel card)
-                {
-                    var before = GetCost(card);
-                    SetCost(card, p.cost.Value);
-                    ModEntry.Say($"PATCH {p.id} cost {before} -> {p.cost.Value}");
-                    n++;
-                }
-
-                foreach (var kv in p.vars)
-                {
-                    var dv = FindVar(model, kv.Key);
-                    if (dv == null)
-                    {
-                        var have = string.Join(",", VarsOf(model).Select(v => v.name));
-                        ModEntry.Say($"PATCH {p.id} var '{kv.Key}' missing (have: {have})");
-                        continue;
-                    }
-                    var before = dv.BaseValue;
-                    dv.BaseValue = (decimal)kv.Value;
-                    ModEntry.Say($"PATCH {p.id} {kv.Key} {before} -> {dv.BaseValue}");
-                    n++;
-                }
-
-                if (!string.IsNullOrEmpty(p.description))
-                {
-                    if (OverrideDescription(model, p.description!)) n++;
-                }
-
-                if (n > 0) applied++;
-
-                var names = string.Join(",", VarsOf(model).Select(v => v.name + "=" + v.value));
-                var desc = DescOf(model);
-                if (desc.Length > 200) desc = desc.Substring(0, 200);
-                ModEntry.Say($"PATCH vars {p.id}: [{names}]");
-                ModEntry.Say($"PATCH desc {p.id}: {desc}");
+                catch (Exception e) { ModEntry.Say($"PATCH skipped/failed: {kind} '{p.id}': {e.Message}"); }
             }
         }
-        catch (Exception e)
-        {
-            ModEntry.Say("PATCH apply failed: " + e.GetType().Name + ": " + e.Message);
-        }
-        ModEntry.Say($"PATCH done, {applied}/{pf.cards.Count} entries touched");
+        ModEntry.Say($"PATCH done, {applied}/{pf.cards.Count} entries changed");
         return applied;
     }
 }

@@ -24,10 +24,11 @@ public static class EditorUi
 
     static readonly (string kind, string label)[] Tabs =
     {
-        ("card", "卡牌 Cards"),
-        ("relic", "遗物 Relics"),
-        ("potion", "药水 Potions"),
-        ("event", "事件 Events"),
+        ("card", "卡牌"),
+        ("relic", "遗物"),
+        ("potion", "药水"),
+        ("event", "事件"),
+        ("character", "角色·只读"),
     };
 
     // ---- DPI / device scaling -------------------------------------------------------------
@@ -239,17 +240,12 @@ public static class EditorUi
         {
             var raw = Patches.Collect(kind);
             // Some mods inject extra models that are not real content (AutoAnthony's portrait
-            // catalog alone accounts for hundreds of card-shaped entries). Keep the canonical
-            // <KIND>. prefix when it covers most of the set, otherwise show everything.
+            // catalog alone accounts for hundreds of card-shaped entries). Rank original
+            // models first without hiding third-party models from search.
             var prefix = kind.ToUpperInvariant() + ".";
-            var prefixed = raw.Where(e => e.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
-            var usePrefixed = prefixed.Count > 0 && prefixed.Count * 2 >= raw.Count;
-            if (usePrefixed && prefixed.Count != raw.Count)
-                ModEntry.Say("LIST " + kind + ": " + raw.Count + " entries, " + (raw.Count - prefixed.Count)
-                             + " without the " + prefix + " prefix hidden");
-            return (usePrefixed ? prefixed : raw)
-                .Select(e => new Entry { Kind = e.Kind, Id = e.Id, Title = e.Title, Model = e.Model })
-                .OrderBy(e => e.Id, StringComparer.Ordinal)
+            return raw.OrderByDescending(e => e.IsOriginal)
+                .ThenByDescending(e => e.Id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(e => e.Id, StringComparer.Ordinal)
                 .ToList();
         }
 
@@ -257,21 +253,19 @@ public static class EditorUi
         {
             foreach (var child in list.GetChildren()) child.QueueFree();
 
-            PatchFile all;
-            try { all = Patches.Load(); }
-            catch (Exception ex) { patchCount.Text = "读取失败，文件未修改：" + ex.Message; return; }
+            var all = new PatchFile();
+            try { all = Patches.Load(); patchCount.Text = "补丁 / patches: " + all.cards.Count; }
+            catch (Exception ex) { patchCount.Text = "读取失败，文件未修改：" + ex.Message; }
             var patched = new HashSet<string>(
                 all.cards
-                    .Where(c => string.Equals(c.kind ?? "card", state.Kind, StringComparison.OrdinalIgnoreCase))
+                    .Where(c => LegacyPatchPolicy.KindOf(c) == state.Kind)
                     .Select(c => c.id ?? ""),
                 StringComparer.OrdinalIgnoreCase);
-            patchCount.Text = "补丁 / patches: " + all.cards.Count;
-
             int shown = 0;
             var f = state.Filter;
             foreach (var e in state.Entries)
             {
-                var isPatched = patched.Contains(e.Id);
+                var isPatched = e.IsOriginal && LegacyPatchPolicy.EditableKind(e.Kind) && patched.Contains(e.Id);
                 if (state.OnlyPatched && !isPatched) continue;
                 if (!string.IsNullOrEmpty(f) &&
                     e.Title.IndexOf(f, StringComparison.OrdinalIgnoreCase) < 0 &&
@@ -279,14 +273,14 @@ public static class EditorUi
 
                 var b = new Button
                 {
-                    Text = (isPatched ? "* " : "") + e.Title + "   " + e.Id,
+                    Text = (!e.IsOriginal ? "[第三方·只读] " : isPatched ? "* " : "") + e.Title + "   " + e.Id,
                     Alignment = HorizontalAlignment.Left,
                     CustomMinimumSize = V(0, 56),
                 };
                 Font(b, 19);
                 b.Name = state.Kind + "_" + shown;
                 var captured = e;
-                b.Pressed += () => ShowEditor(layer, captured);
+                b.Pressed += () => ShowEditor(layer, captured, Rebuild);
                 list.AddChild(b);
                 shown++;
                 if (shown >= 1200) break;
@@ -300,6 +294,12 @@ public static class EditorUi
         {
             state.Kind = kind;
             state.Entries = LoadEntries(kind);
+            onlyPatched.Disabled = !LegacyPatchPolicy.EditableKind(kind);
+            if (onlyPatched.Disabled)
+            {
+                onlyPatched.SetPressedNoSignal(false);
+                state.OnlyPatched = false;
+            }
             for (int i = 0; i < tabButtons.Count; i++)
             {
                 var active = string.Equals(Tabs[i].kind, kind, StringComparison.Ordinal);
@@ -339,7 +339,7 @@ public static class EditorUi
     }
 
     /// <summary>Full-screen editor for one entry (card / relic / potion / event).</summary>
-    static void ShowEditor(CanvasLayer parent, Entry entry)
+    static void ShowEditor(CanvasLayer parent, Entry entry, Action onBack)
     {
         try
         {
@@ -350,12 +350,34 @@ public static class EditorUi
 
             var id = entry.Id;
             var kind = entry.Kind;
-            var card = model as CardModel;
-            var origCost = card != null ? Patches.GetCost(card) : 0;
-            var origVars = Patches.VarsOf(model);
-            var origRaw = Patches.RawDescOf(model);
-            int curCost = origCost;
-            var curVars = origVars.ToDictionary(v => v.name, v => v.value);
+            var fields = Patches.EditableFields(kind, model);
+            bool readOnly = !entry.IsOriginal || !LegacyPatchPolicy.EditableKind(kind);
+            var originalText = fields.Description?.Before ?? Patches.RawDescOf(model);
+            CardPatch? previous = null;
+            string? loadError = null;
+            bool hasRecord = false;
+            if (!readOnly)
+            {
+                try
+                {
+                    var records = Patches.Load().cards.Where(p => LegacyPatchPolicy.Matches(p, kind, id)).ToArray();
+                    hasRecord = records.Length > 0;
+                    if (records.Length > 1) throw new System.IO.InvalidDataException("同一 ID 有重复补丁。");
+                    if (hasRecord)
+                    {
+                        LegacyPatchPolicy.Plan(records[0], fields);
+                        previous = records[0];
+                    }
+                }
+                catch (Exception e) { loadError = e.Message; }
+            }
+
+            int? changedCost = null;
+            string? changedDescription = null;
+            var changedVars = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            var previewVars = fields.Vars.ToDictionary(x => x.Key, x => x.Value.Before, StringComparer.OrdinalIgnoreCase);
+            if (previous != null)
+                foreach (var (name, value) in previous.vars) previewVars[name] = (decimal)value;
 
             var panel = new Control { Name = "detail" };
             panel.SetAnchorsPreset(Control.LayoutPreset.FullRect);
@@ -385,7 +407,7 @@ public static class EditorUi
 
             var back = new Button { Name = "back", Text = "返回 / Back", CustomMinimumSize = V(160, 56) };
             Font(back, 20);
-            back.Pressed += () => panel.QueueFree();
+            back.Pressed += () => { panel.QueueFree(); onBack(); };
             head.AddChild(back);
 
             var meta = new Label { Text = id + "   " + MetaOf(model) };
@@ -409,48 +431,71 @@ public static class EditorUi
             };
             desc.AddThemeFontSizeOverride("normal_font_size", S(19));
 
-            void RefreshDesc() => desc.Text = ToBbcode(Patches.DescOf(model));
+            void RefreshDesc() => desc.Text = ToBbcode(Patches.Preview(model,
+                changedDescription ?? previous?.description ?? originalText, previewVars));
 
-            // Preview first: on a phone the steppers push everything else off-screen,
-            // and the preview is the thing you want to watch while tapping +/-.
             rows.AddChild(desc);
             RefreshDesc();
 
-            if (card != null)
+            string scope = !entry.IsOriginal ? "第三方模型只读；自建内容请回独立创作入口编辑。" : kind switch
             {
-                rows.AddChild(Stepper("费用 / Cost", curCost, 1,
-                    x => { curCost = (int)x; Patches.SetCost(card, curCost); RefreshDesc(); }));
+                "character" => "原版角色只读；不修改属性、资源、解锁或行为脚本。",
+                "event" => "只列出可访问的现有数值和描述；不修改选项、分支、奖励脚本或事件池。",
+                "potion" => "只修改现有药水的可访问字段；不能新建药水或修改行为脚本。",
+                _ => "只修改此模型当前可访问的现有字段；不修改行为脚本。"
+            };
+            var scopeLabel = new Label { Text = scope, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+            Font(scopeLabel, 16);
+            rows.AddChild(scopeLabel);
+            if (readOnly) return;
+
+            var patchHint = new Label
+            {
+                Text = "预览不修改游戏。保存或移除后需重启游戏；本地补丁不会随独立包导出。",
+                AutowrapMode = TextServer.AutowrapMode.WordSmart
+            };
+            Font(patchHint, 16);
+            rows.AddChild(patchHint);
+
+            void Note(string text)
+            {
+                var label = new Label { Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+                Font(label, 16);
+                rows.AddChild(label);
             }
 
-            foreach (var (vn, vv) in origVars)
-            {
-                var varName = vn;
-                var start = vv;
-                rows.AddChild(Stepper("数值 / " + varName, start, 1,
-                    x => { curVars[varName] = x; Patches.SetVar(model, varName, x); RefreshDesc(); }));
-            }
+            if (loadError != null)
+                Note("现有补丁不可编辑：" + loadError + (hasRecord ? "。可移除此条补丁。" : ""));
 
-            if (origVars.Count == 0)
+            if (loadError == null)
             {
-                var none = new Label { Text = "此项没有可编辑数值 / no editable vars" };
-                Font(none, 18);
-                rows.AddChild(none);
-            }
+                if (fields.Cost is { Before: >= 0 } cost)
+                    rows.AddChild(Stepper("费用 / Cost", previous?.cost ?? cost.Before, 1,
+                        x => changedCost = (int)x, 0, int.MaxValue));
+                else if (kind == "card")
+                    Note("基础费用不可编辑（特殊费用或当前版本没有可写字段）。");
 
-            // A text field inline here is unusable on a phone (the soft keyboard eats half the
-            // screen and the field scrolls away), so the template gets its own full-screen page.
-            var curDescRaw = origRaw;
-            var descEditBtn = new Button { Name = "descedit", Text = "编辑描述文本 / Edit description", CustomMinimumSize = V(0, 56) };
-            Font(descEditBtn, 19);
-            descEditBtn.Pressed += () => ShowTextEditor(parent, "描述文本 / Description text", curDescRaw, txt =>
-            {
-                if (Patches.OverrideDescription(model, txt))
+                foreach (var name in fields.Vars.Keys)
                 {
-                    curDescRaw = txt;
-                    RefreshDesc();
+                    rows.AddChild(Stepper("数值 / " + name, previewVars[name], 1,
+                        x => { changedVars[name] = x; previewVars[name] = x; RefreshDesc(); }));
                 }
-            });
-            rows.AddChild(descEditBtn);
+                if (fields.Vars.Count == 0) Note("此项没有可写数值。");
+
+                if (fields.Description != null)
+                {
+                    var descEditBtn = new Button { Name = "descedit", Text = "编辑描述文本 / Edit description", CustomMinimumSize = V(0, 56) };
+                    Font(descEditBtn, 19);
+                    descEditBtn.Pressed += () => ShowTextEditor(parent, "描述文本 / Description text",
+                        changedDescription ?? previous?.description ?? originalText, txt =>
+                        {
+                            changedDescription = txt;
+                            RefreshDesc();
+                        });
+                    rows.AddChild(descEditBtn);
+                }
+                else Note("当前本地化没有可写描述条目。");
+            }
 
             var footer = new HBoxContainer();
             footer.AddThemeConstantOverride("separation", S(10));
@@ -460,50 +505,48 @@ public static class EditorUi
             Font(saveLabel, 16);
             footer.AddChild(saveLabel);
 
-            var save = new Button { Name = "save", Text = "保存 / Save", CustomMinimumSize = V(190, 60) };
+            var reset = new Button { Name = "reset", Text = "移除补丁", CustomMinimumSize = V(190, 60), Disabled = !hasRecord };
+            Font(reset, 20);
+            var save = new Button { Name = "save", Text = "保存 / Save", CustomMinimumSize = V(190, 60),
+                Disabled = loadError != null || (fields.Cost is not { Before: >= 0 } && fields.Vars.Count == 0 && fields.Description == null) };
             Font(save, 20);
             save.Pressed += () =>
             {
                 try
                 {
-                    var pf = Patches.Load();
-                    bool Matches(CardPatch p) => string.Equals(p.id, id, StringComparison.OrdinalIgnoreCase) && string.Equals(p.kind ?? "card", kind, StringComparison.OrdinalIgnoreCase);
-                    var previousDescription = pf.cards.FirstOrDefault(Matches)?.description;
-                    pf.cards.RemoveAll(Matches);
-                    var newDesc = curDescRaw;
-                    var descChanged = !string.IsNullOrWhiteSpace(newDesc) && newDesc != origRaw;
-                    pf.cards.Add(new CardPatch
+                    var draft = LegacyPatchPolicy.Draft(previous, kind, id, changedCost, changedVars, changedDescription);
+                    if (changedCost == null && changedVars.Count == 0 && changedDescription == null)
                     {
-                        kind = kind,
-                        id = id,
-                        cost = card != null ? curCost : null,
-                        vars = curVars.ToDictionary(k => k.Key, k => (double)k.Value),
-                        description = SafeJsonFile.SavedDescription(previousDescription, origRaw, newDesc),
-                    });
+                        saveLabel.Text = "没有修改。";
+                        return;
+                    }
+                    LegacyPatchPolicy.Plan(draft, Patches.EditableFields(kind, model));
+                    var pf = Patches.Load();
+                    LegacyPatchPolicy.Replace(pf, kind, id, draft);
                     Patches.Save(pf);
-                    if (descChanged) Patches.OverrideDescription(model, newDesc);
-                    RefreshDesc();
-                    saveLabel.Text = "已保存 / saved: " + id;
+                    previous = draft;
+                    changedCost = null;
+                    changedVars.Clear();
+                    changedDescription = null;
+                    reset.Disabled = false;
+                    saveLabel.Text = "已保存；重启时应用。";
                 }
                 catch (Exception ex) { saveLabel.Text = "保存失败：" + ex.Message; ModEntry.Say("UI save failed: " + ex); }
             };
             footer.AddChild(save);
 
-            var reset = new Button { Name = "reset", Text = "还原 / Reset", CustomMinimumSize = V(190, 60) };
-            Font(reset, 20);
             reset.Pressed += () =>
             {
                 try
                 {
                     var pf = Patches.Load();
-                    pf.cards.RemoveAll(c => string.Equals(c.id, id, StringComparison.OrdinalIgnoreCase) && string.Equals(c.kind ?? "card", kind, StringComparison.OrdinalIgnoreCase));
+                    LegacyPatchPolicy.Replace(pf, kind, id, null);
                     Patches.Save(pf);
-                    if (card != null) Patches.SetCost(card, origCost);
-                    foreach (var kv in origVars) Patches.SetVar(model, kv.name, kv.value);
-                    panel.QueueFree();
-                    ShowEditor(parent, entry);
+                    save.Disabled = true;
+                    reset.Disabled = true;
+                    saveLabel.Text = "已移除；重启后不再应用此补丁。";
                 }
-                catch (Exception ex) { saveLabel.Text = "还原失败：" + ex.Message; ModEntry.Say("UI reset failed: " + ex); }
+                catch (Exception ex) { saveLabel.Text = "移除失败：" + ex.Message; ModEntry.Say("UI reset failed: " + ex); }
             };
             footer.AddChild(reset);
         }
@@ -596,7 +639,8 @@ public static class EditorUi
         return string.Join("  ", parts);
     }
 
-    static Control Stepper(string label, decimal start, decimal step, Action<decimal> onChange)
+    static Control Stepper(string label, decimal start, decimal step, Action<decimal> onChange,
+        decimal lower = decimal.MinValue, decimal upper = decimal.MaxValue)
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", S(8));
@@ -624,8 +668,25 @@ public static class EditorUi
         row.AddChild(plus);
 
         var cur = start;
-        minus.Pressed += () => { cur -= step; value.Text = cur.ToString(); onChange(cur); };
-        plus.Pressed += () => { cur += step; value.Text = cur.ToString(); onChange(cur); };
+        void UpdateButtons()
+        {
+            minus.Disabled = cur <= lower;
+            plus.Disabled = cur >= upper;
+        }
+        void Move(decimal delta)
+        {
+            decimal next;
+            try { next = Math.Clamp(cur + delta, lower, upper); }
+            catch (OverflowException) { next = delta > 0 ? upper : lower; }
+            if (next == cur) return;
+            cur = next;
+            value.Text = cur.ToString();
+            onChange(cur);
+            UpdateButtons();
+        }
+        UpdateButtons();
+        minus.Pressed += () => Move(-step);
+        plus.Pressed += () => Move(step);
         return row;
     }
 
