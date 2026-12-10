@@ -1,0 +1,19 @@
+# Windows acceptance sample builder
+
+Build a clean `Sts2ContentTemplate.dll` with the repository's ContentRuntime
+project against your installed Windows game build. Pass that template and a
+nonexistent child of an existing scratch directory (not the game directory):
+
+```powershell
+dotnet run --project tools/ProjectAcceptancePack -- C:\scratch\Sts2ContentTemplate.dll C:\scratch\sts2-accept-run1
+```
+
+The builder calls the production exporter and validates two ZIPs before writing.
+It emits two separate project packages, SHA-256 hashes, and Chinese manual
+acceptance instructions. It does not launch or load the game, run any DLL,
+install mods, or modify saves. A valid ZIP is not evidence of game compatibility.
+
+Template checks verify expected assembly metadata and resource shape, not
+provenance. Only use a template you built from the project yourself. The two
+samples are intentionally distinct and share all local model IDs to catch
+co-installation collisions in the actual game.
