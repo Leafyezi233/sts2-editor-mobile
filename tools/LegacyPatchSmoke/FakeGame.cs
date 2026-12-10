@@ -1,5 +1,6 @@
 // Fakes let the actual production adapter and persistence run without game assemblies.
 // They intentionally do not certify the STS2 ABI, scene hooks, or game behavior.
+using System.Reflection;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
 
@@ -89,7 +90,11 @@ namespace MegaCrit.Sts2.Core.Models
     {
         public override DynamicVarSet DynamicVars => new() { ["Value"] = new DynamicVar { Name = "Value", BaseValue = 5 } };
     }
-    public class CharacterModel : AbstractModel { }
+    public class CharacterModel : AbstractModel
+    {
+        public virtual int StartingHp => 75;
+        public virtual int StartingGold => 99;
+    }
     public static class ModelDb
     {
         public static List<CardModel> AllCards = new();
@@ -97,5 +102,113 @@ namespace MegaCrit.Sts2.Core.Models
         public static List<PotionModel> AllPotions = new();
         public static List<EventModel> AllEvents = new();
         public static List<CharacterModel> AllCharacters = new();
+        public static string GetId(Type type) => type.Name switch
+        {
+            "Ironclad" => "CHARACTER.IRONCLAD", "BrainLeech" => "EVENT.BRAIN_LEECH",
+            "DexterityPotion" => "POTION.DEXTERITY_POTION", "StrengthPotion" => "POTION.STRENGTH_POTION",
+            _ => throw new KeyNotFoundException(type.Name)
+        };
+    }
+}
+
+
+namespace MegaCrit.Sts2.Core.Models.Characters
+{
+    using MegaCrit.Sts2.Core.Models;
+    public class Ironclad : CharacterModel
+    {
+        public override int StartingHp => HarmonyLib.Harmony.Result(typeof(Ironclad).GetProperty(nameof(StartingHp))!.GetMethod!, this, 80);
+        public override int StartingGold => HarmonyLib.Harmony.Result(typeof(Ironclad).GetProperty(nameof(StartingGold))!.GetMethod!, this, 99);
+    }
+}
+namespace MegaCrit.Sts2.Core.Models.Potions
+{
+    using MegaCrit.Sts2.Core.Models;
+    public class DexterityPotion : PotionModel
+    {
+        public bool Transient { get; init; }
+        public DexterityPotion() => StoredVars.Add("DexterityPower", new DynamicVar { Name = "DexterityPower", BaseValue = 2 });
+        public override DynamicVarSet DynamicVars => !Transient ? StoredVars : new() {
+            ["DexterityPower"] = new DynamicVar { Name = "DexterityPower", BaseValue = 2 }
+        };
+    }
+    public class StrengthPotion : PotionModel
+    {
+        public StrengthPotion() => StoredVars.Add("StrengthPower", new DynamicVar { Name = "StrengthPower", BaseValue = 2 });
+    }
+}
+namespace MegaCrit.Sts2.Core.Models.Events
+{
+    using MegaCrit.Sts2.Core.Models;
+    public class BrainLeech : EventModel
+    {
+        public BrainLeech()
+        {
+            StoredVars.Add("RipHpLoss", new DynamicVar { Name = "RipHpLoss", BaseValue = 5 });
+            StoredVars.Add("FromCardChoiceCount", new DynamicVar { Name = "FromCardChoiceCount", BaseValue = 5 });
+        }
+    }
+}
+namespace MegaCrit.Sts2.Core.Debug
+{
+    public sealed class ReleaseInfoManager
+    {
+        public static ReleaseInfoManager? Instance { get; set; } = new();
+        public FixtureRelease ReleaseInfo { get; } = new();
+    }
+    public sealed class FixtureRelease { public string? Version { get; set; } = "v0.114.0"; }
+}
+namespace MegaCrit.Sts2.Core.Unlocks
+{
+    public sealed class UnlockState { }
+}
+namespace MegaCrit.Sts2.Core.Entities.Players
+{
+    using MegaCrit.Sts2.Core.Models;
+    using MegaCrit.Sts2.Core.Unlocks;
+    public sealed record Player(int CurrentHp, int MaxHp, int Gold)
+    {
+        public static Player CreateForNewRun(CharacterModel model, UnlockState unlock, ulong seed)
+        {
+            var hooks = HarmonyLib.Harmony.Hooks(MethodBase.GetCurrentMethod()!);
+            object?[] args = { model, null };
+            hooks.Prefix?.Invoke(null, args);
+            try
+            {
+                if (seed == ulong.MaxValue) throw new InvalidOperationException("Fixture new-run error");
+                return new(model.StartingHp, model.StartingHp, model.StartingGold);
+            }
+            finally { hooks.Finalizer?.Invoke(null, [args[1]]); }
+        }
+    }
+}
+namespace HarmonyLib
+{
+    // Hook dispatch stub (not the real detouring mechanism).
+    public enum HarmonyPatchType { All }
+    public sealed record HarmonyMethod(MethodInfo Method);
+    public sealed class Harmony
+    {
+        readonly string _owner;
+        internal static bool FailInstallingFactory;
+        static readonly Dictionary<MethodBase, (string Owner, MethodInfo? Prefix, MethodInfo? Postfix, MethodInfo? Finalizer)> Installed = new();
+        public Harmony(string owner) => _owner = owner;
+        public void Patch(MethodBase method, HarmonyMethod? prefix = null, HarmonyMethod? postfix = null, HarmonyMethod? finalizer = null)
+        {
+            if (FailInstallingFactory && method.Name == "CreateForNewRun") throw new InvalidOperationException("fixture Harmony patch failed");
+            Installed.Add(method, (_owner, prefix?.Method, postfix?.Method, finalizer?.Method));
+        }
+        public void Unpatch(MethodBase method, HarmonyPatchType type, string id)
+        {
+            if (Installed.TryGetValue(method, out var p) && p.Owner == id) Installed.Remove(method);
+        }
+        internal static (string Owner, MethodInfo? Prefix, MethodInfo? Postfix, MethodInfo? Finalizer) Hooks(MethodBase method) =>
+            Installed.GetValueOrDefault(method);
+        internal static int Result(MethodBase method, object model, int value)
+        {
+            object?[] args = { model, value };
+            Hooks(method).Postfix?.Invoke(null, args);
+            return (int)args[1]!;
+        }
     }
 }

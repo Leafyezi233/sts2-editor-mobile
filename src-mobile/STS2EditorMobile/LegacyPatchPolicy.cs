@@ -29,13 +29,13 @@ public sealed class PatchFile
 
 internal static class LegacyPatchPolicy
 {
-    internal sealed record Field<T>(T Before, Action<T> Write);
+    internal sealed record Field<T>(T Before, Action<T> Write, decimal? Min = null, decimal? Max = null);
 
     internal sealed record Fields(Field<int>? Cost, IReadOnlyDictionary<string, Field<decimal>> Vars);
     internal sealed record Write(Action Apply, Action Undo);
     internal sealed record Diagnosis(CardPatch Recoverable, List<string> Kept, List<string> Issues, List<Write> Writes);
 
-    internal static bool EditableKind(string kind) => kind is "card" or "relic" or "potion" or "event";
+    internal static bool EditableKind(string kind) => kind is "card" or "relic" or "potion" or "event" or "character";
     internal static string KindOf(CardPatch patch) => string.IsNullOrEmpty(patch.kind) ? "card" : patch.kind.ToLowerInvariant();
     internal static bool Matches(CardPatch patch, string kind, string id) =>
         string.Equals(patch.id, id, StringComparison.OrdinalIgnoreCase) && KindOf(patch) == kind;
@@ -90,6 +90,12 @@ internal static class LegacyPatchPolicy
             if ((double)exact != value)
             {
                 d.Issues.Add("数值 " + name + "：不能准确转换到游戏数值格式");
+                continue;
+            }
+            if ((target.Min.HasValue && (exact < target.Min.Value || decimal.Truncate(exact) != exact)) ||
+                (target.Max.HasValue && exact > target.Max.Value))
+            {
+                d.Issues.Add("数值 " + name + "：需要整数，范围 " + target.Min + "–" + target.Max);
                 continue;
             }
             d.Recoverable.vars.Add(name, value);

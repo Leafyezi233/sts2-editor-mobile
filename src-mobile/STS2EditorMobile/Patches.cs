@@ -246,18 +246,41 @@ public static class Patches
         if (!LegacyPatchPolicy.EditableKind(kind) || !IsOriginal(model))
             return new(null, vars);
 
-        // Reject transient/copy-on-read values. Setting them would appear to save but
-        // would not update the canonical DynamicVar the model uses.
-        foreach (var group in VarsOf(model).GroupBy(x => x.name, StringComparer.OrdinalIgnoreCase))
+        if (kind == "character")
         {
-            if (group.Count() != 1) continue;
+            StockIroncladStart.AddFields(model, vars);
+            return new(null, vars);
+        }
+
+        void AddDynamic(string name, decimal? min = null, decimal? max = null, bool direct = false)
+        {
+            DynamicVar? Get()
+            {
+                if (!direct) return FindVar(model, name);
+                var set = VarSetOf(model);
+                return set != null && set.TryGetValue(name, out var found) ? found : null;
+            }
+
             try
             {
-                var target = FindVar(model, group.Key);
-                if (target != null && ReferenceEquals(target, FindVar(model, group.Key)))
-                    vars.Add(group.Key, new(target.BaseValue, value => target.BaseValue = value));
+                var target = Get();
+                // Do not write absent, transient or copy-on-read values.
+                if (target != null && ReferenceEquals(target, Get()) &&
+                    (!min.HasValue || (target.BaseValue >= min && target.BaseValue <= max && decimal.Truncate(target.BaseValue) == target.BaseValue)))
+                    vars.Add(name, new(target.BaseValue, value => target.BaseValue = value, min, max));
             }
             catch { }
+        }
+
+        if (kind is "potion" or "event")
+        {
+            foreach (var rule in StockPatchCapabilities.NativeVariables(kind, model))
+                AddDynamic(rule.Name, rule.Min, rule.Max, direct: true);
+        }
+        else
+        {
+            foreach (var group in VarsOf(model).GroupBy(x => x.name, StringComparer.OrdinalIgnoreCase))
+                if (group.Count() == 1) AddDynamic(group.Key);
         }
 
         LegacyPatchPolicy.Field<int>? cost = null;
@@ -362,6 +385,7 @@ public static class Patches
 
     public static int Apply(PatchFile pf)
     {
+        StockIroncladStart.Reset();
         int applied = 0;
         foreach (var valid in Validated(pf))
         {

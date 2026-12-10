@@ -104,6 +104,7 @@ public static class PatchModelDbInit
     {
         ModEntry.Say("hook: ModelDb.Init done");
         Probe.Report("after-init");
+        StockIroncladStart.EnsureInstalled();
         try { Patches.Apply(Patches.Load()); }
         catch (Exception e) { ModEntry.Say("patch stage failed: " + e.Message); }
 #if STS2_B0_DIAGNOSTIC

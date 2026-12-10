@@ -28,7 +28,7 @@ public static class EditorUi
         ("relic", "遗物"),
         ("potion", "药水"),
         ("event", "事件"),
-        ("character", "角色·只读"),
+        ("character", "角色"),
     };
 
     // ---- DPI / device scaling -------------------------------------------------------------
@@ -355,7 +355,8 @@ public static class EditorUi
             var id = entry.Id;
             var kind = entry.Kind;
             var fields = Patches.EditableFields(kind, model);
-            bool readOnly = entry.ConflictingId || !entry.IsOriginal || !LegacyPatchPolicy.EditableKind(kind);
+            bool readOnly = entry.ConflictingId || !entry.IsOriginal || !LegacyPatchPolicy.EditableKind(kind) ||
+                (kind is "character" or "event" or "potion" && fields.Vars.Count == 0);
             var originalText = Patches.RawDescOf(model);
             CardPatch? previous = null;
             LegacyPatchPolicy.Diagnosis? diagnosis = null;
@@ -365,7 +366,7 @@ public static class EditorUi
             {
                 records = Patches.Load().cards.Where(p => LegacyPatchPolicy.Matches(p, kind, id)).ToArray();
                 if (records.Length > 1) throw new System.IO.InvalidDataException("同一 ID 有重复补丁，不会合并或回放。");
-                if (records.Length == 1 && !readOnly)
+                if (records.Length == 1 && entry.IsOriginal && !entry.ConflictingId)
                 {
                     diagnosis = LegacyPatchPolicy.Diagnose(records[0], fields);
                     if (diagnosis.Issues.Count == 0) previous = records[0];
@@ -438,9 +439,12 @@ public static class EditorUi
 
             string scope = entry.ConflictingId ? "不同模型占用同一 ID，因此此项只读。" : !entry.IsOriginal ? "第三方模型只读；自建内容请回独立创作入口编辑。" : kind switch
             {
-                "character" => "原版角色只读；不修改属性、资源、解锁或行为脚本。",
-                "event" => "只修改可验证的现有数值；描述、选项、分支、奖励脚本和事件池只读。",
-                "potion" => "只修改现有药水的可访问字段；不能新建药水或修改行为脚本。",
+                "character" when !readOnly => "仅改铁甲战士新开局的生命上限、满血起始生命和金币；不改进行中的存档，其他角色只读。",
+                "character" => "这个原版角色只读；当前仅特定版本的铁甲战士支持两个开局数值。",
+                "event" when !readOnly => "仅开放已核对的原版事件数值；描述、选项、分支、奖励脚本和事件池只读。",
+                "event" => "这个原版事件没有通过当前版本白名单验证的可写字段。",
+                "potion" when !readOnly => "仅开放已核对的原版药水数值；不能新建药水或修改行为脚本。",
+                "potion" => "这瓶原版药水没有通过当前版本白名单验证的可写字段。",
                 _ => "只修改此模型当前可访问的现有字段；不修改行为脚本。"
             };
             var scopeLabel = new Label { Text = scope, AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -486,8 +490,16 @@ public static class EditorUi
                     Note("基础费用不可编辑（特殊费用或当前版本没有可写字段）。");
 
                 foreach (var name in fields.Vars.Keys)
-                    rows.AddChild(Stepper("数值 / " + name, previewVars[name], 1,
-                        x => { changedVars[name] = x; previewVars[name] = x; RefreshDesc(); }));
+                    var field = fields.Vars[name];
+                    var label = name switch
+                    {
+                        StockPatchCapabilities.StartingHp => "开局生命上限与当前生命",
+                        StockPatchCapabilities.StartingGold => "开局金币",
+                        _ => "数值 / " + name
+                    };
+                    rows.AddChild(Stepper(label, previewVars[name], 1,
+                        x => { changedVars[name] = x; previewVars[name] = x; RefreshDesc(); },
+                        field.Min ?? decimal.MinValue, field.Max ?? decimal.MaxValue));
                 if (fields.Vars.Count == 0) Note("此项没有可写数值。");
                 Note("描述只读；当前没有可核实的独占本地化键和格式支持。");
             }

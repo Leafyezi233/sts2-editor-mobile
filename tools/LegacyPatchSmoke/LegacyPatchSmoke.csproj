@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src-mobile/STS2EditorMobile/LegacyPatchPolicy.cs" Link="LegacyPatchPolicy.cs" />
+    <Compile Include="../../src-mobile/STS2EditorMobile/StockPatchCapabilities.cs" Link="StockPatchCapabilities.cs" />
+    <Compile Include="../../src-mobile/STS2EditorMobile/StockIroncladStart.cs" Link="StockIroncladStart.cs" />
     <Compile Include="../../src-mobile/STS2EditorMobile/Patches.cs" Link="Patches.cs" />
     <Compile Include="../../src-mobile/STS2EditorMobile/Journal.cs" Link="Journal.cs" />
     <Compile Include="../../src-mobile/STS2EditorMobile/SafeJsonFile.cs" Link="SafeJsonFile.cs" />
