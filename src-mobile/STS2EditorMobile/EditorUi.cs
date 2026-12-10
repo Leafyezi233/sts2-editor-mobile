@@ -22,15 +22,6 @@ public static class EditorUi
     const string ButtonName = "STS2EM_OpenButton";
     const string PanelName = "STS2EM_Panel";
 
-    static readonly (string kind, string label)[] Tabs =
-    {
-        ("card", "卡牌"),
-        ("relic", "遗物"),
-        ("potion", "药水"),
-        ("event", "事件"),
-        ("character", "角色"),
-    };
-
     // ---- DPI / device scaling -------------------------------------------------------------
 
     static float? _forced;
@@ -154,91 +145,32 @@ public static class EditorUi
     {
         var layer = new CanvasLayer { Layer = 120 };
 
-        var bg = new ColorRect { Color = new Color(0.06f, 0.06f, 0.09f, 0.97f) };
-        bg.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        layer.AddChild(bg);
+        var state = new PanelState { Kind = "card", Filter = "" };
+        EditorNavigationUi.Navigation navigation = null!;
+        navigation = EditorNavigationUi.Build(layer, Scale,
+            openProjects: () => ContentAuthoringUi.Open(layer),
+            syncJournal: SyncJournal,
+            close: () => layer.QueueFree(),
+            selectKind: SelectKind,
+            searchChanged: txt => { state.Filter = txt ?? ""; Rebuild(); },
+            onlyPatchedChanged: on => { state.OnlyPatched = on; Rebuild(); });
 
-        var margin = new MarginContainer();
-        margin.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        foreach (var side in new[] { "margin_left", "margin_right", "margin_top", "margin_bottom" })
-            margin.AddThemeConstantOverride(side, S(20));
-        layer.AddChild(margin);
-
-        var root = new VBoxContainer();
-        root.AddThemeConstantOverride("separation", S(10));
-        margin.AddChild(root);
-
-        var header = new HBoxContainer();
-        header.AddThemeConstantOverride("separation", S(10));
-        root.AddChild(header);
-
-        var title = new Label { Text = "STS2 Editor Mobile", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        Font(title, 26);
-        header.AddChild(title);
-
-        var patchCount = new Label { Name = "patchcount", Text = "" };
-        Font(patchCount, 17);
-        header.AddChild(patchCount);
-
-        var journalBtn = new Button { Name = "journal", Text = "记录快照", CustomMinimumSize = V(170, 56) };
-        Font(journalBtn, 19);
-        journalBtn.Pressed += () =>
+        void SyncJournal()
         {
             try
             {
                 int added = Journal.SyncFromPatches();
-                patchCount.Text = "新增快照 " + added + "，历史 " + Journal.Load().missingCards.Count;
+                SetPatchStatus("新增快照 " + added + "，历史 " + Journal.Load().missingCards.Count);
                 ModEntry.Say("UI journal sync +" + added);
             }
-            catch (Exception e) { patchCount.Text = "同步失败：" + e.Message; ModEntry.Say("UI journal failed: " + e.Message); }
-        };
-        header.AddChild(journalBtn);
+            catch (Exception e) { SetPatchStatus("同步失败：" + e.Message); ModEntry.Say("UI journal failed: " + e.Message); }
+        }
 
-        var close = new Button { Name = "close", Text = "关闭 / Close", CustomMinimumSize = V(170, 56) };
-        Font(close, 20);
-        close.Pressed += () => layer.QueueFree();
-        header.AddChild(close);
-
-        var tabBar = new HBoxContainer();
-        tabBar.AddThemeConstantOverride("separation", S(8));
-        root.AddChild(tabBar);
-        var contentButton = new Button { Name = "content_projects", Text = "我的内容包 · 编辑事件 / 角色 / 遗物 / 卡牌", CustomMinimumSize = V(220, 56) };
-        Font(contentButton, 20);
-        contentButton.Pressed += () => ContentAuthoringUi.Open(layer);
-        root.AddChild(contentButton);
-
-        var tabButtons = new List<Button>();
-
-        var searchRow = new HBoxContainer();
-        searchRow.AddThemeConstantOverride("separation", S(8));
-        root.AddChild(searchRow);
-
-        var search = new LineEdit
+        void SetPatchStatus(string text)
         {
-            Name = "search",
-            PlaceholderText = "搜索名称或 ID / search name or id",
-            CustomMinimumSize = V(0, 56),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-        };
-        Font(search, 20);
-        searchRow.AddChild(search);
-
-        var onlyPatched = new CheckButton { Name = "onlypatched", Text = "仅有补丁", CustomMinimumSize = V(150, 56) };
-        Font(onlyPatched, 18);
-        searchRow.AddChild(onlyPatched);
-
-        var status = new Label { Text = "loading..." };
-        Font(status, 18);
-        root.AddChild(status);
-
-        var scroll = new ScrollContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
-        root.AddChild(scroll);
-
-        var list = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        list.AddThemeConstantOverride("separation", S(6));
-        scroll.AddChild(list);
-
-        var state = new PanelState { Kind = "card", Filter = "" };
+            navigation.PatchCount.Text = text;
+            navigation.PatchCount.TooltipText = text;
+        }
 
         List<Entry> LoadEntries(string kind)
         {
@@ -255,11 +187,16 @@ public static class EditorUi
 
         void Rebuild()
         {
-            foreach (var child in list.GetChildren()) child.QueueFree();
+            var list = navigation.List;
+            foreach (var child in list.GetChildren())
+            {
+                list.RemoveChild(child);
+                child.QueueFree();
+            }
 
             var all = new PatchFile();
-            try { all = Patches.Load(); patchCount.Text = "已存补丁: " + all.cards.Count; }
-            catch (Exception ex) { patchCount.Text = "读取失败，文件未修改：" + ex.Message; }
+            try { all = Patches.Load(); SetPatchStatus("已存补丁：" + all.cards.Count); }
+            catch (Exception ex) { SetPatchStatus("读取失败，文件未修改：" + ex.Message); }
             var patched = new HashSet<string>(
                 all.cards
                     .Where(c => LegacyPatchPolicy.KindOf(c) == state.Kind)
@@ -278,10 +215,12 @@ public static class EditorUi
                 var b = new Button
                 {
                     Text = (e.ConflictingId ? "[ID 冲突·只读] " : !e.IsOriginal ? "[第三方·只读] " : isPatched ? "* " : "") + e.Title + "   " + e.Id,
-                    Alignment = HorizontalAlignment.Left,
+                    Alignment = HorizontalAlignment.Left, ClipText = true,
+                    SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
                     CustomMinimumSize = V(0, 56),
                 };
                 Font(b, 19);
+                b.TooltipText = b.Text;
                 b.Name = state.Kind + "_" + shown;
                 var captured = e;
                 b.Pressed += () => ShowEditor(layer, captured, Rebuild);
@@ -289,47 +228,25 @@ public static class EditorUi
                 shown++;
                 if (shown >= 1200) break;
             }
-            status.Text = state.Kind + ": total=" + state.Entries.Count + "  showing=" + shown
-                          + (state.Entries.Count > shown ? "  (用搜索缩小范围 / search to narrow)" : "")
-                          + (state.Entries.Count == 0 ? "  (ModelDb not ready?)" : "");
+            var counts = $"显示 {shown} / {state.Entries.Count}";
+            navigation.Status.Text = counts;
+            navigation.Status.TooltipText = counts + (state.Entries.Count > shown ? "；可用搜索缩小范围。" : "");
         }
 
         void SelectKind(string kind)
         {
             state.Kind = kind;
             state.Entries = LoadEntries(kind);
-            onlyPatched.Disabled = !LegacyPatchPolicy.EditableKind(kind);
-            if (onlyPatched.Disabled)
+            navigation.OnlyPatched.Disabled = !LegacyPatchPolicy.EditableKind(kind);
+            if (navigation.OnlyPatched.Disabled)
             {
-                onlyPatched.SetPressedNoSignal(false);
+                navigation.OnlyPatched.SetPressedNoSignal(false);
                 state.OnlyPatched = false;
             }
-            for (int i = 0; i < tabButtons.Count; i++)
-            {
-                var active = string.Equals(Tabs[i].kind, kind, StringComparison.Ordinal);
-                tabButtons[i].Modulate = active ? new Color(1f, 1f, 1f) : new Color(0.62f, 0.62f, 0.62f);
-            }
+            navigation.SetActiveKind(kind);
             Rebuild();
         }
 
-        foreach (var (kind, label) in Tabs)
-        {
-            var t = new Button
-            {
-                Name = "tab_" + kind,
-                Text = label,
-                CustomMinimumSize = V(0, 54),
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            };
-            Font(t, 19);
-            var k = kind;
-            t.Pressed += () => SelectKind(k);
-            tabBar.AddChild(t);
-            tabButtons.Add(t);
-        }
-
-        search.TextChanged += txt => { state.Filter = txt ?? ""; Rebuild(); };
-        onlyPatched.Toggled += on => { state.OnlyPatched = on; Rebuild(); };
         SelectKind("card");
         return layer;
     }
