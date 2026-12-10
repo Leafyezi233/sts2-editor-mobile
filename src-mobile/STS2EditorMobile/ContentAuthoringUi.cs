@@ -92,7 +92,14 @@ internal static class ContentAuthoringUi
             {
                 var saved=row;
                 if(string.IsNullOrEmpty(saved.Error))
-                    list.AddChild(ContentUiLayout.ActionButton("继续编辑："+saved.Name+"  ["+saved.Id+"]",()=>Guard(()=>Enter(store.Open(saved.Id)))));
+                {
+                    string shortId=saved.Id.Length<=10?saved.Id:saved.Id[^8..];
+                    var characters=new System.Globalization.StringInfo(saved.Name);
+                    string name=characters.LengthInTextElements<=16?saved.Name:characters.SubstringByTextElements(0,15)+"…";
+                    var button=ContentUiLayout.ActionButton("继续编辑："+name+" ["+shortId+"]",()=>Guard(()=>Enter(store.Open(saved.Id))));
+                    button.Name="continue_"+saved.Id; button.TooltipText=saved.Name+" ["+saved.Id+"]";
+                    list.AddChild(button);
+                }
                 else
                 {
                     list.AddChild(new Label{Text="无法读取 ["+saved.Id+"]："+saved.Error,AutowrapMode=TextServer.AutowrapMode.WordSmart});
