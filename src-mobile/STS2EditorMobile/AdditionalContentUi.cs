@@ -126,8 +126,14 @@ public static class AdditionalContentUi
         }
         void EditEvent(int index)
         {
-            Clear(editor);var original=index<0?new EventDefinition { EventId="event_"+Guid.NewGuid().ToString("N")[..8],Title="新事件",Pages=new(){new EventPageDefinition { Text="发生了什么？",Options=new(){new EventOptionDefinition()} }} }:package.Events[index];
-            var id=Text(editor,"事件 ID",original.EventId);var title=Text(editor,"名称",original.Title);
+            Clear(editor);
+            var original=index<0
+                ? EventExample.Create("event_"+Guid.NewGuid().ToString("N")[..8])
+                : package.Events[index];
+            var id=Text(editor,index<0?"事件 ID（保存后固定）":"事件 ID（已保存，不可修改）",original.EventId);
+            id.Editable=index<0;
+            var title=Text(editor,"名称",original.Title);
+            Label(editor,index<0?"已填入双路线示例，可直接保存或逐项改写。":"编辑已保存事件；修改页面 ID 时，也要更新起始页和指向它的跳转。");
             var start=Text(editor,"起始页面 ID",original.InitialPageId);
             var acts=Enumerable.Range(1,3).Select(a=>Check(editor,"允许章节 "+a,original.Acts.Contains(a))).ToArray();
             var pages=new List<Func<EventPageDefinition>>();var pagesBox=new VBoxContainer();editor.AddChild(pagesBox);
@@ -140,8 +146,8 @@ public static class AdditionalContentUi
                 {
                     var opt=ContentUiLayout.Section(optionsBox,"事件选项");
                     var optionId=Text(opt,"选项 ID",d.OptionId);var caption=Text(opt,"选项标题",d.Title);var description=Narrative(opt,"选项说明",d.Description);
-                    var gold=Number(opt,"所需金币（必须覆盖全部 pay_gold）",d.RequiredGold,0,9999);
-                    var finish=Check(opt,"选后结束事件",d.EndEvent);var next=Text(opt,"下一页 ID（结束时留空）",d.NextPageId);
+                    var gold=Number(opt,"所需金币（至少等于此选项支付金币的总额）",d.RequiredGold,0,9999);
+                    var finish=Check(opt,"选后结束事件（与跳转二选一）",d.EndEvent);var next=Text(opt,"下一页 ID（结束时留空）",d.NextPageId);
                     var actions=Actions(opt,d.Effects,new[]{"gold","pay_gold","heal","lose_hp","grant_card","grant_relic"});
                     Func<EventOptionDefinition> read=()=>new EventOptionDefinition { OptionId=optionId.Text,Title=caption.Text,Description=description.Text,RequiredGold=(int)gold.Value,EndEvent=finish.ButtonPressed,NextPageId=next.Text,Effects=actions() };
                     options.Add(read);Button(opt,"删除选项",()=>{options.Remove(read);opt.GetParent().QueueFree();});
@@ -154,7 +160,7 @@ public static class AdditionalContentUi
             foreach(var p in original.Pages)Page(p);
             Button(editor,"添加页面",()=>{if(pages.Count<32)Page(new EventPageDefinition { PageId="page_"+Guid.NewGuid().ToString("N")[..6] });});
             Button(editor,"保存此事件到包",()=>Guard(()=>{
-                var candidate=Candidate();var ev=new EventDefinition { EventId=id.Text,Title=title.Text,InitialPageId=start.Text,Acts=Enumerable.Range(1,3).Where(a=>acts[a-1].ButtonPressed).ToList(),Pages=pages.Select(p=>p()).ToList() };
+                var candidate=Candidate();var ev=new EventDefinition { EventId=index<0?id.Text:original.EventId,Title=title.Text,InitialPageId=start.Text,Acts=Enumerable.Range(1,3).Where(a=>acts[a-1].ButtonPressed).ToList(),Pages=pages.Select(p=>p()).ToList() };
                 if(index<0)candidate.Events.Add(ev);else candidate.Events[index]=ev;candidate.Validate();package=candidate;Refresh();Clear(editor);status.Text="事件已保存到内存。";
             }));
         }

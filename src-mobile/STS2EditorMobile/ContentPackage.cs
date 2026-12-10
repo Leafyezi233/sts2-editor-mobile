@@ -116,67 +116,152 @@ public sealed class ContentPackage
                 ValidateActions(rule.Effects, combat ? new[] { "block", "draw", "energy", "strength" } : new[] { "heal", "gold" }, false);
             }
         }
-        var eventIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var ev in Events)
+        ValidateEvents();
+    }
+
+    private void ValidateEvents()
+    {
+        var messageJson = new System.Text.Json.JsonSerializerOptions
         {
-            if (ev == null) throw new ArgumentException("Null event.");
-            RequireId(ev.EventId);
-            if (!eventIds.Add(ev.EventId)) throw new ArgumentException("Duplicate event ID: " + ev.EventId);
-            if (string.IsNullOrWhiteSpace(ev.Title)) throw new ArgumentException("Event title required.");
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+        string Value(string value) => value == null ? "（空值）" : System.Text.Json.JsonSerializer.Serialize(value, messageJson);
+        static ArgumentException Error(string at, string problem) => new(at + "：" + problem);
+        static void Id(string at, string label, string value)
+        {
+            try { RequireId(value); }
+            catch (ArgumentException)
+            {
+                throw Error(at, label + " " + Value(value) + " 无效；请用 1–48 位小写英文字母、数字或下划线，以字母开头。");
+            }
+        }
+
+        var eventIds = new HashSet<string>(StringComparer.Ordinal);
+        for (int e = 0; e < Events.Count; e++)
+        {
+            var ev = Events[e];
+            if (ev == null) throw Error($"第 {e + 1} 个事件", "内容为空。");
+            string whereEvent = "事件 " + Value(ev.EventId);
+            Id(whereEvent, "事件 ID", ev.EventId);
+            if (!eventIds.Add(ev.EventId)) throw Error(whereEvent, "事件 ID 重复。");
+            if (string.IsNullOrWhiteSpace(ev.Title)) throw Error(whereEvent, "请填写事件名称。");
             if (ev.Acts == null || ev.Acts.Count is < 1 or > 3 || ev.Acts.Distinct().Count() != ev.Acts.Count || ev.Acts.Any(a => a is < 1 or > 3))
-                throw new ArgumentException("Event acts must be unique values 1–3.");
-            if (ev.Pages == null || ev.Pages.Count is < 1 or > 32) throw new ArgumentException("An event needs 1–32 pages.");
+                throw Error(whereEvent, $"章节 [{(ev.Acts == null ? "空值" : string.Join(", ", ev.Acts))}] 无效；请选择不重复的 1–3 章。");
+            if (ev.Pages == null || ev.Pages.Count is < 1 or > 32)
+                throw Error(whereEvent, $"页面数量为 {ev.Pages?.Count.ToString() ?? "空值"}，应有 1–32 页。");
+
+            string PageAt(string id) => whereEvent + " / 页 " + Value(id);
+            string OptionAt(string page, string option) => PageAt(page) + " / 选项 " + Value(option);
             var pages = new Dictionary<string, EventPageDefinition>(StringComparer.Ordinal);
+            for (int p = 0; p < ev.Pages.Count; p++)
+            {
+                var page = ev.Pages[p];
+                if (page == null) throw Error(whereEvent + $" / 第 {p + 1} 页", "内容为空。");
+                string wherePage = PageAt(page.PageId);
+                Id(wherePage, "页面 ID", page.PageId);
+                if (!pages.TryAdd(page.PageId, page)) throw Error(wherePage, "页面 ID 重复。");
+                if (string.IsNullOrWhiteSpace(page.Text)) throw Error(wherePage, "请填写页面正文。");
+                if (page.Options == null || (page.IsEnd ? page.Options.Count != 0 : page.Options.Count is < 1 or > 6))
+                    throw Error(wherePage, $"选项数量为 {page.Options?.Count.ToString() ?? "空值"}；结束页不能有选项，普通页需有 1–6 个选项。");
+
+                var optionIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int o = 0; o < page.Options.Count; o++)
+                {
+                    var option = page.Options[o];
+                    if (option == null) throw Error(wherePage + $" / 第 {o + 1} 个选项", "内容为空。");
+                    string at = OptionAt(page.PageId, option.OptionId);
+                    Id(at, "选项 ID", option.OptionId);
+                    if (!optionIds.Add(option.OptionId)) throw Error(at, "选项 ID 重复。");
+                    if (string.IsNullOrWhiteSpace(option.Title)) throw Error(at, "请填写选项标题。");
+                    if (option.RequiredGold is < 0 or > 9999)
+                        throw Error(at, $"金币门槛 {option.RequiredGold} 无效，应为 0–9999。");
+                    if (option.EndEvent && !string.IsNullOrEmpty(option.NextPageId))
+                        throw Error(at, "已勾选结束事件，请清空跳转目标 " + Value(option.NextPageId) + "。");
+                    if (!option.EndEvent) Id(at, "跳转目标", option.NextPageId);
+
+                    if (option.Effects == null || option.Effects.Count > 32)
+                        throw Error(at, $"效果数量为 {option.Effects?.Count.ToString() ?? "空值"}，应为 0–32。");
+                    int payment = 0;
+                    int reward = 0;
+                    for (int i = 0; i < option.Effects.Count; i++)
+                    {
+                        var action = option.Effects[i];
+                        string whereEffect = at + $" / 第 {i + 1} 个效果";
+                        if (action == null) throw Error(whereEffect, "内容为空。");
+                        string kind = action.Kind;
+                        if (kind is not ("gold" or "pay_gold" or "heal" or "lose_hp" or "grant_card" or "grant_relic"))
+                            throw Error(whereEffect, "不支持效果 " + Value(kind) + "。");
+                        if (action.Amount is < 1 or > 999)
+                            throw Error(whereEffect, $"{kind} 的数值 {action.Amount} 无效，应为 1–999。");
+
+                        if (kind is "grant_card" or "grant_relic")
+                        {
+                            var reference = action.Content;
+                            if (reference == null) throw Error(whereEffect, kind + " 缺少内容引用。");
+                            if (reference.PackageId != PackageId)
+                                throw Error(whereEffect, "引用包 " + Value(reference.PackageId) + " 不属于当前包 " + Value(PackageId) +
+                                    "；引用 ID：" + Value(reference.ContentId) + "。");
+                            Id(whereEffect, "引用内容 ID", reference.ContentId);
+                            string expected = kind == "grant_card" ? "card" : "relic";
+                            if (reference.Kind != expected || action.Amount != 1)
+                                throw Error(whereEffect, $"引用 {Value(reference.ContentId)} 的类型 {Value(reference.Kind)} 或数量 {action.Amount} 无效；应为 {expected}，数量为 1。");
+                            bool found = expected == "card"
+                                ? Cards.Any(c => c.CardId == reference.ContentId)
+                                : Relics.Any(r => r.RelicId == reference.ContentId);
+                            if (!found) throw Error(whereEffect, "当前包找不到引用 " + Value(reference.ContentId) + "（" + expected + "）。");
+                        }
+                        else if (action.Content != null)
+                            throw Error(whereEffect, kind + " 不接受内容引用 " + Value(action.Content.ContentId) + "。");
+
+                        if (kind is "pay_gold" or "lose_hp")
+                        {
+                            if (reward != 0)
+                                throw Error(whereEffect, $"代价 {kind} {action.Amount} 排在第 {reward} 个奖励之后；请把代价放在所有奖励前。");
+                            if (kind == "pay_gold") payment += action.Amount;
+                        }
+                        else if (reward == 0) reward = i + 1;
+                    }
+                    if (option.RequiredGold < payment)
+                        throw Error(at, $"金币门槛 {option.RequiredGold} 不能覆盖总支付 {payment}。");
+                }
+            }
+
+            Id(whereEvent, "起始页 ID", ev.InitialPageId);
+            if (!pages.ContainsKey(ev.InitialPageId))
+                throw Error(whereEvent, "找不到起始页 " + Value(ev.InitialPageId) + "。");
             foreach (var page in ev.Pages)
             {
-                if (page == null) throw new ArgumentException("Null event page.");
-                RequireId(page.PageId);
-                if (!pages.TryAdd(page.PageId, page)) throw new ArgumentException("Duplicate page ID: " + page.PageId);
-                if (string.IsNullOrWhiteSpace(page.Text)) throw new ArgumentException("Page text required.");
-                if (page.Options == null || (page.IsEnd ? page.Options.Count != 0 : page.Options.Count is < 1 or > 6))
-                    throw new ArgumentException("End pages have no options; other pages need 1–6 options.");
-                var optionIds = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var option in page.Options)
-                {
-                    if (option == null) throw new ArgumentException("Null event option.");
-                    RequireId(option.OptionId);
-                    if (!optionIds.Add(option.OptionId) || string.IsNullOrWhiteSpace(option.Title))
-                        throw new ArgumentException("Option IDs must be unique and titles nonempty.");
-                    if (option.RequiredGold is < 0 or > 9999) throw new ArgumentException("Required gold must be 0–9999.");
-                    if (option.EndEvent == !string.IsNullOrEmpty(option.NextPageId))
-                        throw new ArgumentException("Choose exactly one: next page or end event.");
-                    ValidateActions(option.Effects, new[] { "gold", "pay_gold", "heal", "lose_hp", "grant_card", "grant_relic" }, true);
-                    int payment = option.Effects.Where(a => a.Kind == "pay_gold").Sum(a => a.Amount);
-                    if (option.RequiredGold < payment) throw new ArgumentException("Gold condition must cover the full payment.");
-                    // Up-front costs only: no reward can be executed before a failing payment.
-                    bool rewardSeen = false;
-                    foreach (var action in option.Effects)
-                    {
-                        bool cost = action.Kind is "pay_gold" or "lose_hp";
-                        if (cost && rewardSeen) throw new ArgumentException("Put all costs before rewards.");
-                        if (!cost) rewardSeen = true;
-                    }
-                }
-                if (!page.IsEnd && !page.Options.Any(o => o.RequiredGold == 0 && o.Effects.All(a => a.Kind is not ("pay_gold" or "lose_hp"))))
-                    throw new ArgumentException("Each page needs a free exit or continuation.");
-            }
-            RequireId(ev.InitialPageId);
-            if (!pages.ContainsKey(ev.InitialPageId)) throw new ArgumentException("Initial page missing.");
-            foreach (var page in ev.Pages)
                 foreach (var option in page.Options.Where(o => !o.EndEvent))
-                    if (!pages.ContainsKey(option.NextPageId)) throw new ArgumentException("Unknown next page: " + option.NextPageId);
+                    if (!pages.ContainsKey(option.NextPageId))
+                        throw Error(OptionAt(page.PageId, option.OptionId), "找不到跳转目标 " + Value(option.NextPageId) + "。");
+                if (!page.IsEnd && !page.Options.Any(o => o.RequiredGold == 0 && o.Effects.All(a => a.Kind is not ("pay_gold" or "lose_hp"))))
+                {
+                    var locks = page.Options.Select(o => Value(o.OptionId) + $"（金币门槛 {o.RequiredGold}" +
+                        string.Concat(o.Effects.Where(a => a.Kind is "pay_gold" or "lose_hp").Select(a => $"，{a.Kind} {a.Amount}")) + "）");
+                    throw Error(PageAt(page.PageId), "没有免费选项；至少一个选项须零金币门槛、不付金币、不扣生命。当前：" + string.Join("、", locks) + "。");
+                }
+            }
+
             var visiting = new HashSet<string>(StringComparer.Ordinal);
             var visited = new HashSet<string>(StringComparer.Ordinal);
+            var path = new List<string>();
             void Visit(string id)
             {
-                if (visiting.Contains(id)) throw new ArgumentException("Event page cycles are not supported.");
                 if (!visited.Add(id)) return;
-                visiting.Add(id);
-                foreach (var option in pages[id].Options.Where(o => !o.EndEvent)) Visit(option.NextPageId);
-                visiting.Remove(id);
+                visiting.Add(id); path.Add(id);
+                foreach (var option in pages[id].Options.Where(o => !o.EndEvent))
+                {
+                    if (visiting.Contains(option.NextPageId))
+                        throw Error(OptionAt(id, option.OptionId), "跳转到 " + Value(option.NextPageId) + " 形成回环：" +
+                            string.Join(" → ", path.SkipWhile(p => p != option.NextPageId).Append(option.NextPageId).Select(Value)) + "。");
+                    Visit(option.NextPageId);
+                }
+                visiting.Remove(id); path.RemoveAt(path.Count - 1);
             }
             Visit(ev.InitialPageId);
-            if (visited.Count != pages.Count) throw new ArgumentException("Event contains unreachable pages.");
+            if (visited.Count != pages.Count)
+                throw Error(whereEvent, "从起始页 " + Value(ev.InitialPageId) + " 无法到达页 " +
+                    string.Join("、", ev.Pages.Where(p => !visited.Contains(p.PageId)).Select(p => Value(p.PageId))) + "。");
         }
     }
 
