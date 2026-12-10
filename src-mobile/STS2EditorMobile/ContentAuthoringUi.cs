@@ -65,11 +65,12 @@ internal static class ContentAuthoringUi
         var layer=Screen(parent,128); var notice=Notice();
         var body=ContentUiLayout.CreateBody(layer,"我的内容包",()=>layer.QueueFree(),notice);
         var store=new ContentDraftStore(ProjectSettings.GlobalizePath("user://sts2-content-editor"));
+        var list=new VBoxContainer { Name="project_list" };
         var create=ContentUiLayout.ActionButton("新建内容包 · 事件 / 角色 / 遗物 / 卡牌",()=>Guard(()=>Enter(store.New())));
         create.Name="new_content_project"; body.AddChild(create);
         body.AddChild(new Label { Text="点击已有作品可继续编辑。内容包与原版数值补丁分开，保存不会修改当前游戏。",
             AutowrapMode=TextServer.AutowrapMode.WordSmart });
-        var list=new VBoxContainer { Name="project_list" }; body.AddChild(list);
+        body.AddChild(list);
         void Guard(Action run) { try { run(); } catch(Exception e){notice.Text="失败："+e.Message;} }
         void Enter(ContentDraftSession session) => AdditionalContentUi.Open(layer, session, ()=>Guard(Refresh));
         void Refresh()
