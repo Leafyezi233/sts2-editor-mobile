@@ -78,21 +78,36 @@ public static class AdditionalContentUi
         {
             Clear(editor);
             var original=index<0?new CharacterDefinition { CharacterId="character_"+Guid.NewGuid().ToString("N")[..8] }:package.Characters[index];
-            var id=Text(editor,"角色 ID（导出后保持不变）",original.CharacterId);
+            Label(editor,"这里编辑本包自建角色。选择原版模板只借用资源，不会修改游戏原有角色。");
+            var id=Text(editor,"角色 ID（首次保存后锁定）",original.CharacterId);
+            id.Editable=index<0;
             var title=Text(editor,"角色名称",original.Title);var description=Narrative(editor,"角色介绍",original.Description);
             var bases=ContentPackage.BuiltInCharacters;
-            var template=Choice(editor,"借用原版外观/动画/音效：铁甲 / 静默 / 储君 / 死灵 / 故障",original.BaseCharacter,bases);
+            var template=Choice(editor,"原版模板（复用外观、动画、音效等资源）",original.BaseCharacter,bases);
             var hp=Number(editor,"初始生命",original.StartingHp,1,999);var gold=Number(editor,"初始金币",original.StartingGold,0,9999);
             var baseDeck=Check(editor,"保留模板角色初始卡组，再添加下方卡牌",original.UseBaseStartingDeck);
             var baseRelics=Check(editor,"保留模板角色初始遗物，再添加下方遗物",original.UseBaseStartingRelics);
-            Label(editor,"专属卡池由主面板卡牌的所属角色决定，与初始卡组分别设置。先保存角色，再给卡牌指定该角色。模板卡组可单独关闭；不能空手开局。");
+            Label(editor,"这里设置的是开局带什么。专属掉落卡池另由卡牌的「所属角色」决定，选为初始卡不会更改归属。遗物仍属共享遗物池。");
+            Label(editor,"本包初始卡每种 1–20 张（0 不加入），最多 64 种、合计 100 张；本包初始遗物每件只能选一次，最多 16 件。不计模板自带内容。关闭模板的任一初始项时，该项至少从本包选一件。");
+            // Keep previously chosen cards and relics in their saved order. New selections follow package order.
             var cards=new List<(string Id,SpinBox Count)>();
-            foreach(var c in package.Cards)
+            int DeckOrder(string cardId)
+            {
+                int position=original.StartingDeck.FindIndex(entry=>entry.CardId==cardId);
+                return position<0?int.MaxValue:position;
+            }
+            foreach(var c in package.Cards.OrderBy(c=>DeckOrder(c.CardId)))
                 cards.Add((c.CardId,Number(editor,"初始卡："+c.Title+" ["+c.CardId+"] 数量（0 不加入）",original.StartingDeck.FirstOrDefault(x=>x.CardId==c.CardId)?.Count??0,0,20)));
             var relics=new List<(string Id,CheckButton Check)>();
-            foreach(var r in package.Relics) relics.Add((r.RelicId,Check(editor,"初始遗物："+r.Title,original.StartingRelics.Contains(r.RelicId))));
+            int RelicOrder(string relicId)
+            {
+                int position=original.StartingRelics.IndexOf(relicId);
+                return position<0?int.MaxValue:position;
+            }
+            foreach(var r in package.Relics.OrderBy(r=>RelicOrder(r.RelicId)))
+                relics.Add((r.RelicId,Check(editor,"初始遗物："+r.Title+" ["+r.RelicId+"]",original.StartingRelics.Contains(r.RelicId))));
             Button(editor,"保存此角色到包",()=>Guard(()=>{
-                var candidate=Candidate();var character=new CharacterDefinition { CharacterId=id.Text,Title=title.Text,Description=description.Text,BaseCharacter=bases[template.Selected],StartingHp=(int)hp.Value,StartingGold=(int)gold.Value,UseBaseStartingDeck=baseDeck.ButtonPressed,UseBaseStartingRelics=baseRelics.ButtonPressed,
+                var candidate=Candidate();var character=new CharacterDefinition { CharacterId=index<0?id.Text:original.CharacterId,Title=title.Text,Description=description.Text,BaseCharacter=bases[template.Selected],StartingHp=(int)hp.Value,StartingGold=(int)gold.Value,UseBaseStartingDeck=baseDeck.ButtonPressed,UseBaseStartingRelics=baseRelics.ButtonPressed,
                     StartingDeck=cards.Where(x=>x.Count.Value>0).Select(x=>new StartingCardDefinition { CardId=x.Id,Count=(int)x.Count.Value }).ToList(),StartingRelics=relics.Where(x=>x.Check.ButtonPressed).Select(x=>x.Id).ToList() };
                 if(index<0)candidate.Characters.Add(character);else candidate.Characters[index]=character;
                 candidate.Validate();package=candidate;Refresh();Clear(editor);status.Text="角色已保存到内存；应用到主面板后可在卡牌所属角色中选择。";

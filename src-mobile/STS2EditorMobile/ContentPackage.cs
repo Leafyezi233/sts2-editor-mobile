@@ -71,21 +71,55 @@ public sealed class ContentPackage
     private void ValidateCharacters()
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var c in Characters)
+        var cardIds = new HashSet<string>(Cards.Select(card => card.CardId), StringComparer.Ordinal);
+        var relicIds = new HashSet<string>(Relics.Select(relic => relic.RelicId), StringComparer.Ordinal);
+        for (int i = 0; i < Characters.Count; i++)
         {
-            if (c == null) throw new ArgumentException("Null character.");
-            RequireId(c.CharacterId);
-            if (!ids.Add(c.CharacterId)) throw new ArgumentException("Duplicate character ID: " + c.CharacterId);
-            if (string.IsNullOrWhiteSpace(c.Title) || !BuiltInCharacters.Contains(c.BaseCharacter)) throw new ArgumentException("Character title and valid base required.");
-            if (c.StartingHp is < 1 or > 999 || c.StartingGold is < 0 or > 9999) throw new ArgumentException("Invalid starting HP/gold.");
-            if (c.StartingDeck == null || c.StartingRelics == null || c.StartingDeck.Count > 64 || c.StartingRelics.Count > 16) throw new ArgumentException("Invalid starting content limits.");
-            if (c.StartingDeck.Sum(x => x?.Count ?? 0) > 100) throw new ArgumentException("Maximum 100 starting cards.");
-            foreach (var entry in c.StartingDeck)
-                if (entry == null || entry.Count is < 1 or > 20 || !Cards.Any(x => x.CardId == entry.CardId)) throw new ArgumentException("Starting deck must reference existing package cards, count 1–20.");
-            if (!c.UseBaseStartingRelics && c.StartingRelics.Count == 0) throw new ArgumentException("Character selection requires at least one starting relic.");
-            if (!c.UseBaseStartingDeck && c.StartingDeck.Count == 0) throw new ArgumentException("Starting deck cannot be empty.");
-            if (c.StartingDeck.Select(x => x.CardId).Distinct().Count() != c.StartingDeck.Count || c.StartingRelics.Distinct().Count() != c.StartingRelics.Count) throw new ArgumentException("Duplicate starting content; use card count.");
-            if (c.StartingRelics.Any(id => !Relics.Any(r => r.RelicId == id))) throw new ArgumentException("Unknown starting relic.");
+            var c = Characters[i];
+            if (c == null) throw new ArgumentException($"包 [{PackageId}] 的第 {i + 1} 个角色为空。");
+            string characterId = c.CharacterId ?? "(null)";
+            string scope = $"角色 [{PackageId}:{characterId}]";
+            try { RequireId(characterId); }
+            catch (ArgumentException ex) { throw new ArgumentException($"{scope}：{ex.Message}", ex); }
+            if (!ids.Add(characterId)) throw new ArgumentException($"{scope}：角色 ID 重复。");
+            if (string.IsNullOrWhiteSpace(c.Title)) throw new ArgumentException($"{scope}：请输入角色名称。");
+            if (!BuiltInCharacters.Contains(c.BaseCharacter))
+                throw new ArgumentException($"{scope}：未知的原版模板 [{c.BaseCharacter ?? "(null)"}]。");
+            if (c.StartingHp is < 1 or > 999 || c.StartingGold is < 0 or > 9999)
+                throw new ArgumentException($"{scope}：初始生命须为 1–999，金币须为 0–9999。");
+            if (c.StartingDeck == null || c.StartingDeck.Count > 64)
+                throw new ArgumentException($"{scope}：初始卡组列表不能为空值，最多 64 种本包卡牌。");
+            if (c.StartingRelics == null || c.StartingRelics.Count > 16)
+                throw new ArgumentException($"{scope}：初始遗物列表不能为空值，最多 16 件本包遗物。");
+            if (!c.UseBaseStartingDeck && c.StartingDeck.Count == 0)
+                throw new ArgumentException($"{scope}：关闭模板初始卡组后，至少选一张本包卡牌。");
+            if (!c.UseBaseStartingRelics && c.StartingRelics.Count == 0)
+                throw new ArgumentException($"{scope}：关闭模板初始遗物后，至少选一件本包遗物。");
+
+            var selectedCards = new HashSet<string>(StringComparer.Ordinal);
+            int cardCount = 0;
+            for (int j = 0; j < c.StartingDeck.Count; j++)
+            {
+                var entry = c.StartingDeck[j];
+                if (entry == null) throw new ArgumentException($"{scope}：初始卡组第 {j + 1} 项为空。");
+                if (!cardIds.Contains(entry.CardId))
+                    throw new ArgumentException($"{scope}：初始卡牌 [{entry.CardId ?? "(null)"}] 不存在于本包。");
+                if (!selectedCards.Add(entry.CardId))
+                    throw new ArgumentException($"{scope}：初始卡牌 [{entry.CardId}] 重复，请在同一项设置数量。");
+                if (entry.Count is < 1 or > 20)
+                    throw new ArgumentException($"{scope}：初始卡牌 [{entry.CardId}] 数量为 {entry.Count}，须为 1–20。");
+                cardCount += entry.Count;
+            }
+            if (cardCount > 100) throw new ArgumentException($"{scope}：已选 {cardCount} 张本包初始卡牌，最多 100 张（不含模板）。");
+
+            var selectedRelics = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in c.StartingRelics)
+            {
+                if (!relicIds.Contains(id))
+                    throw new ArgumentException($"{scope}：初始遗物 [{id ?? "(null)"}] 不存在于本包。");
+                if (!selectedRelics.Add(id))
+                    throw new ArgumentException($"{scope}：初始遗物 [{id}] 重复，每件只能选一次。");
+            }
         }
     }
 
