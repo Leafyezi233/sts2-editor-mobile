@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Sts2ContentTemplate</AssemblyName>
+    <GameDir Condition="'$(GameDir)' == ''">E:/SteamLibrary/steamapps/common/Slay the Spire 2</GameDir>
+    <DataDir>$(GameDir)/data_sts2_windows_x86_64</DataDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Superseded by native cache initialization; never ship the obsolete hash bridge. -->
+    <Compile Remove="SerializationBridge.cs" />
+    <Compile Include="../STS2EditorMobile/ContentPackage.cs" Link="ContentPackage.cs" />
+    <Reference Include="GodotSharp"><HintPath>$(DataDir)/GodotSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="sts2"><HintPath>$(DataDir)/sts2.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(DataDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

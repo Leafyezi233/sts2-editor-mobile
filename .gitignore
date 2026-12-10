@@ -1,0 +1,25 @@
+# ---- third-party reference clone (ForeverVirus/STS2_Editor), NOT our code ----
+/src/
+/src.zip
+
+# ---- generated dumps of the game's own assembly (not redistributable) ----
+/apidump/
+
+# ---- packaged artifacts / acceptance test mods ----
+/releases/
+/acceptance/
+
+# ---- build output ----
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# ---- duplicate NuGet payload (the extracted copy under tools/Mono.Cecil.0.11.6 is kept) ----
+/tools/mono.cecil.0.11.6.nupkg
+
+# ---- logs / temp ----
+*.log
+*.tmp
+*.bak

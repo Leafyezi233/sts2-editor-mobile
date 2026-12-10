@@ -1,0 +1,12 @@
+{
+"id": "STS2EditorMobile",
+"name": "STS2 Editor Mobile",
+"version": "0.0.1",
+"author": "workbuddy-ai",
+"description": "Mobile-friendly content editor for Slay the Spire 2 (clean-room implementation).",
+"dependencies": [],
+"has_pck": false,
+"has_dll": true,
+"affects_gameplay": true,
+"min_game_version": "0.111.0"
+}

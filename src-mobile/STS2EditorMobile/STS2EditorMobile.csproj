@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>STS2EditorMobile</AssemblyName>
+    <RootNamespace>STS2EditorMobile</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GameDir Condition="'$(GameDir)' == ''">E:\SteamLibrary\steamapps\common\Slay the Spire 2</GameDir>
+    <DataDir>$(GameDir)\data_sts2_windows_x86_64</DataDir>
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="sts2">
+      <HintPath>$(DataDir)\sts2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(DataDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(DataDir)\GodotSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="Mono.Cecil.LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="STS2EditorMobile.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../ContentExport/PackageExporter.cs" Link="PackageExporter.cs" />
+    <Reference Include="Mono.Cecil"><HintPath>../../tools/Mono.Cecil.0.11.6/lib/netstandard2.0/Mono.Cecil.dll</HintPath><Private>true</Private></Reference>
+    <EmbeddedResource Include="../ContentRuntime/bin/$(Configuration)/net9.0/Sts2ContentTemplate.dll" LogicalName="content-template.dll" />
+  </ItemGroup>
+  <Target Name="BuildContentTemplate" BeforeTargets="PrepareForBuild">
+    <MSBuild Projects="../ContentRuntime/ContentRuntime.csproj" Targets="Restore;Build" Properties="Configuration=$(Configuration);GameDir=$(GameDir)" />
+  </Target>
+</Project>
