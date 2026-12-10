@@ -121,7 +121,18 @@ internal static class ContentUiLayout
         var back = ActionButton("返回", close);
         back.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         header.AddChild(back);
-        if(notice != null) layout.AddChild(notice); // Keep validation and save results visible while the form scrolls.
+        if(notice!=null)
+        {
+            // A long graph diagnostic or export path must not push the entire form off a phone.
+            // Keep a compact pinned summary; the complete original text opens in its own scroll area.
+            var resultRow=new HBoxContainer();layout.AddChild(resultRow);
+            notice.Name="project_status";
+            notice.MaxLinesVisible=narrow?1:2;notice.ClipText=true;
+            notice.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;resultRow.AddChild(notice);
+            var details=ActionButton("详情",()=>ContentAuthoringUi.ShowNotice(layer,notice.Text));
+            details.Name="status_details";details.SizeFlagsHorizontal=Control.SizeFlags.ShrinkEnd;
+            details.CustomMinimumSize=new Vector2(0,Pixels(48));resultRow.AddChild(details);
+        }
         var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill, FollowFocus = true };
         layout.AddChild(scroll);

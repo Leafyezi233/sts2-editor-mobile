@@ -50,6 +50,16 @@ internal static class ContentAuthoringUi
         body.AddChild(ContentUiLayout.ActionButton(accept, () => { if(resolved)return; resolved=true; layer.QueueFree(); action(); }));
     }
 
+    internal static void ShowNotice(CanvasLayer parent,string text)
+    {
+        if(parent.GetNodeOrNull<Node>("AuthoringNotice")!=null)return;
+        var layer=Screen(parent,190);layer.Name="AuthoringNotice";
+        var body=ContentUiLayout.CreateBody(layer,"完整提示",()=>layer.QueueFree());
+        body.AddChild(new Label { Text=string.IsNullOrWhiteSpace(text)?"还没有保存或验证提示。":text,
+            AutowrapMode=TextServer.AutowrapMode.WordSmart });
+        body.AddChild(ContentUiLayout.ActionButton("返回编辑",()=>layer.QueueFree()));
+    }
+
     internal static byte[] BuildZip(ContentPackage snapshot)
     {
         using var input = typeof(ContentAuthoringUi).Assembly.GetManifestResourceStream("content-template.dll")
