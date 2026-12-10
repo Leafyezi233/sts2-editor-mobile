@@ -1,4 +1,6 @@
-# Standalone card acceptance (STS2 v0.111.x)
+# Historical standalone card checklist (v0.111.x baseline)
+
+For current v0.114.0 authoring builds use [the verification matrix](authoring-matrix-and-replay.zh-CN.md).
 
 ## 1. Offline checks
 
