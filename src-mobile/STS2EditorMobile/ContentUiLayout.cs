@@ -10,8 +10,12 @@ internal static class ContentUiLayout
     internal static int Pixels(int value) => (int)MathF.Round(value * Scale);
     internal static Vector2 FieldSize => new(0, Pixels(64));
 
+    static bool Narrow => Engine.GetMainLoop() is SceneTree tree &&
+        tree.Root.GetVisibleRect().Size.X <= Pixels(520);
+
     static StyleBoxFlat Surface(Color color, int inset = 14)
     {
+        if(Narrow) inset=Math.Min(inset,4); // Do not indent 18px five times inside a nested option on a phone.
         return new StyleBoxFlat {
             BgColor = color, CornerRadiusTopLeft = Pixels(10), CornerRadiusTopRight = Pixels(10),
             CornerRadiusBottomLeft = Pixels(10), CornerRadiusBottomRight = Pixels(10),
@@ -49,7 +53,10 @@ internal static class ContentUiLayout
     // Large +/- targets supplement the SpinBox arrows; typing still works.
     internal static void AddNumber(VBoxContainer parent, SpinBox number)
     {
-        var row = new HBoxContainer(); parent.AddChild(row);
+        bool narrow=Narrow;
+        var row = new HBoxContainer();
+        if(narrow)parent.AddChild(number);
+        parent.AddChild(row);
         var minus = ActionButton("−", () => number.Value -= number.Step);
         var plus = ActionButton("+", () => number.Value += number.Step);
         foreach (var b in new[] { minus, plus }) {
@@ -57,7 +64,7 @@ internal static class ContentUiLayout
             b.CustomMinimumSize = new Vector2(Pixels(68), Pixels(68));
         }
         number.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        row.AddChild(minus); row.AddChild(number); row.AddChild(plus);
+        row.AddChild(minus); if(!narrow)row.AddChild(number); row.AddChild(plus);
     }
 
     internal static TextEdit Narrative(VBoxContainer parent, string value)
@@ -103,25 +110,25 @@ internal static class ContentUiLayout
         layer.AddChild(frame);
         frame.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         foreach (var side in new[] { "left", "right", "top", "bottom" })
-            frame.AddThemeConstantOverride("margin_" + side, Pixels(24));
+            frame.AddThemeConstantOverride("margin_" + side, Pixels(Narrow && (side=="left" || side=="right") ? 8 : 24));
         var layout = new VBoxContainer(); frame.AddChild(layout);
         layout.AddChild(new Label { Text=title, AutowrapMode=TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
         // Give navigation its own row. Never require two fixed 180px targets plus the title.
         var header=new HBoxContainer();layout.AddChild(header);
-        var back = ActionButton("返回 / 关闭", close);
+        var back = ActionButton("返回", close);
         back.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         header.AddChild(back);
         if(notice != null) layout.AddChild(notice); // Keep validation and save results visible while the form scrolls.
         var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill, FollowFocus = true };
         layout.AddChild(scroll);
-        var actions = ActionButton("底部操作 ↓", () => scroll.ScrollVertical = int.MaxValue);
+        var actions = ActionButton("到底部 ↓", () => scroll.ScrollVertical = int.MaxValue);
         actions.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         header.AddChild(actions);
 
         var padding = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        padding.AddThemeConstantOverride("margin_right", Pixels(12));
+        padding.AddThemeConstantOverride("margin_right", Pixels(Narrow?3:12));
         padding.AddThemeConstantOverride("margin_bottom", Pixels(24));
         scroll.AddChild(padding);
         var body = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };

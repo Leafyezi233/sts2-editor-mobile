@@ -54,7 +54,7 @@ internal static class ContentEditorUi
         var keywords = new System.Collections.Generic.Dictionary<string,CheckButton>();
         foreach (var item in new[] { ("Exhaust","消耗"),("Ethereal","虚无"),("Innate","固有"),("Retain","保留") })
         {
-            var check = new CheckButton { Text=item.Item2,CustomMinimumSize=ContentUiLayout.FieldSize }; box.AddChild(check); keywords.Add(item.Item1,check);
+            var check = new CheckButton { Text=item.Item2,AutowrapMode=TextServer.AutowrapMode.WordSmart,CustomMinimumSize=ContentUiLayout.FieldSize }; box.AddChild(check); keywords.Add(item.Item1,check);
         }
         Label("效果按添加顺序执行；含伤害、虚弱或易伤则目标为敌人，否则为自身。Auto 自动选择攻击或技能。");
         var effects = new VBoxContainer(); box.AddChild(effects);

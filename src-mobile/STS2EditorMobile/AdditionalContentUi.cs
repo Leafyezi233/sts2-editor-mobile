@@ -37,7 +37,7 @@ internal static class AdditionalContentUi
         }
         CheckButton Check(VBoxContainer box,string caption,bool value)
         {
-            var c=new CheckButton { Text=caption,ButtonPressed=value,CustomMinimumSize=ContentUiLayout.FieldSize };box.AddChild(c);return c;
+            var c=new CheckButton { Text=caption,ButtonPressed=value,AutowrapMode=TextServer.AutowrapMode.WordSmart,CustomMinimumSize=ContentUiLayout.FieldSize };box.AddChild(c);return c;
         }
         OptionButton Choice(VBoxContainer box,string caption,string value,string[] values)
         {
