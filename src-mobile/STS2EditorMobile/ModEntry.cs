@@ -58,8 +58,6 @@ public static class ModEntry
 /// <summary>Read-only content probe: proves we can enumerate v0.111 content from a mod.</summary>
 public static class Probe
 {
-    static bool _reported;
-
     public static void Report(string when)
     {
         try
@@ -84,7 +82,6 @@ public static class Probe
                 ModEntry.Say("IDS " + string.Join(" | ", sample ?? Enumerable.Empty<string>()));
             }
             catch { }
-            _reported = true;
         }
         catch (Exception e)
         {
@@ -116,7 +113,7 @@ public static class PatchModelDbInit
     }
 }
 
-[HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu._Ready))]
+[HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu._Ready), new Type[0])]
 public static class PatchMainMenuReady
 {
     [HarmonyPostfix]
@@ -141,7 +138,7 @@ public static class PatchModelIdCacheInit
 }
 #endif
 
-[HarmonyPatch(typeof(ModelDb), nameof(ModelDb.Preload))]
+[HarmonyPatch(typeof(ModelDb), nameof(ModelDb.Preload), new Type[0])]
 public static class PatchModelDbPreload
 {
     [HarmonyPostfix]

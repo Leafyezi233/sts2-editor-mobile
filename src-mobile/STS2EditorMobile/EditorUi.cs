@@ -112,10 +112,14 @@ public static class EditorUi
                 CustomMinimumSize = V(160, 64),
             };
             Font(btn, 22);
-            btn.SetAnchorsPreset(Control.LayoutPreset.TopRight);
-            btn.Position = new Vector2(-S(180), S(24));
             btn.Pressed += TogglePanel;
             menu.AddChild(btn);
+            // Offsets are relative to the menu; Position is in the parent's coordinates.
+            btn.SetAnchorsPreset(Control.LayoutPreset.TopRight);
+            btn.OffsetLeft = -S(180);
+            btn.OffsetTop = S(24);
+            btn.OffsetRight = -S(20);
+            btn.OffsetBottom = S(88);
             ModEntry.Say("main-menu button attached");
             if (SelfTest.Enabled) SelfTest.Start();
         }

@@ -33,21 +33,24 @@ public abstract class DefinedEvent : EventModel
     private IReadOnlyList<EventOption> Options(EventPageDefinition page) => page.Options.Select(option =>
     {
         string key = "option." + page.PageId + "." + option.OptionId;
-        Func<Task>? chosen = Owner.Gold >= option.RequiredGold ? () => Choose(page, option) : null;
-        return new EventOption(this, chosen!, Text(key + ".title"), Text(key + ".description"), Id.Entry + ".content." + key, Array.Empty<IHoverTip>());
+        var owner = Owner;
+        // The native constructor treats a null callback as a locked option.
+        Func<Task>? chosen = owner is not null && owner.Gold >= option.RequiredGold ? () => Choose(page, option) : null;
+        return new EventOption(this, chosen, Text(key + ".title"), Text(key + ".description"), Id.Entry + ".content." + key, Array.Empty<IHoverTip>());
     }).ToArray();
     private async Task Choose(EventPageDefinition page, EventOptionDefinition option)
     {
         // Stale callbacks, double taps, and an earlier partial failure may not replay rewards.
-        if (_busy || _failed || _page != page.PageId) return;
-        if (Owner.Gold < option.RequiredGold) { SetEventState(Text("page." + page.PageId), Options(page)); return; }
+        var owner = Owner;
+        if (owner is null || _busy || _failed || _page != page.PageId) return;
+        if (owner.Gold < option.RequiredGold) { SetEventState(Text("page." + page.PageId), Options(page)); return; }
         _busy = true;
         try
         {
             foreach (var action in option.Effects)
             {
-                await ContentActions.Execute(action, Owner, this, new ThrowingPlayerChoiceContext());
-                if (Owner.Creature.CurrentHp <= 0) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
+                await ContentActions.Execute(action, owner, this, new ThrowingPlayerChoiceContext());
+                if (owner.Creature.CurrentHp <= 0) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
             }
             if (option.EndEvent) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
             var next = Page(option.NextPageId); _page = next.PageId;

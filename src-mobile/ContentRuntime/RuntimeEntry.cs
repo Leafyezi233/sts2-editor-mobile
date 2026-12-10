@@ -71,7 +71,7 @@ internal static class ModelInitPatch { [HarmonyPostfix] static void Postfix() =>
 internal static class CacheInitPatch { [HarmonyPrefix] static void Prefix() => RuntimeEntry.Register(); }
 [HarmonyPatch(typeof(ModelDb), nameof(ModelDb.Preload))]
 internal static class PreloadPatch { [HarmonyPostfix] static void Postfix() => RuntimeEntry.MergeLocalization(); }
-[HarmonyPatch(typeof(LocManager), "SetLanguage")]
+[HarmonyPatch(typeof(LocManager), nameof(LocManager.SetLanguage), new[] { typeof(string) })]
 internal static class ContentLocalePatch { [HarmonyPostfix] static void Postfix() => RuntimeEntry.MergeLocalization(); }
 [HarmonyPatch(typeof(CardPoolModel), "get_AllCards")]
 internal static class CardsPatch
