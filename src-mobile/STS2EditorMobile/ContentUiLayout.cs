@@ -10,12 +10,12 @@ internal static class ContentUiLayout
     internal static int Pixels(int value) => (int)MathF.Round(value * Scale);
     internal static Vector2 FieldSize => new(0, Pixels(64));
 
-    static bool Narrow => Engine.GetMainLoop() is SceneTree tree &&
-        tree.Root.GetVisibleRect().Size.X <= Pixels(520);
+    static bool Narrow(Node anchor) => anchor.IsInsideTree() &&
+        anchor.GetViewport().GetVisibleRect().Size.X <= Pixels(520);
 
-    static StyleBoxFlat Surface(Color color, int inset = 14)
+    static StyleBoxFlat Surface(Color color, int inset = 14, bool compact = false)
     {
-        if(Narrow) inset=Math.Min(inset,4); // Do not indent 18px five times inside a nested option on a phone.
+        if(compact) inset=Math.Min(inset,4); // Do not indent 18px five times inside a nested option on a phone.
         return new StyleBoxFlat {
             BgColor = color, CornerRadiusTopLeft = Pixels(10), CornerRadiusTopRight = Pixels(10),
             CornerRadiusBottomLeft = Pixels(10), CornerRadiusBottomRight = Pixels(10),
@@ -39,7 +39,7 @@ internal static class ContentUiLayout
     internal static VBoxContainer Section(VBoxContainer parent, string title)
     {
         var panel = new PanelContainer();
-        panel.AddThemeStyleboxOverride("panel", Surface(new Color(.09f,.11f,.16f), 18));
+        panel.AddThemeStyleboxOverride("panel", Surface(new Color(.09f,.11f,.16f), 18, Narrow(parent)));
         parent.AddChild(panel);
         var body = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         panel.AddChild(body);
@@ -53,7 +53,7 @@ internal static class ContentUiLayout
     // Large +/- targets supplement the SpinBox arrows; typing still works.
     internal static void AddNumber(VBoxContainer parent, SpinBox number)
     {
-        bool narrow=Narrow;
+        bool narrow=Narrow(parent);
         var row = new HBoxContainer();
         if(narrow)parent.AddChild(number);
         parent.AddChild(row);
@@ -88,6 +88,8 @@ internal static class ContentUiLayout
 
     internal static VBoxContainer CreateBody(CanvasLayer layer, string title, Action close, Label notice=null)
     {
+        bool narrow=Narrow(layer);
+        StyleBoxFlat Background(Color color) => Surface(color,14,narrow);
         var theme = new Theme { DefaultFontSize = Pixels(24) };
         foreach (var type in new[] { "Label", "Button", "OptionButton", "CheckButton", "LineEdit", "TextEdit", "PopupMenu" })
             theme.SetFontSize("font_size", type, Pixels(24));
@@ -95,22 +97,22 @@ internal static class ContentUiLayout
             theme.SetConstant("separation", type, Pixels(14));
         theme.SetConstant("v_separation", "PopupMenu", Pixels(24));
         theme.SetConstant("scrollbar_width", "VScrollBar", Pixels(24));
-        theme.SetStylebox("normal", "Button", Surface(new Color(.16f,.20f,.28f)));
-        theme.SetStylebox("hover", "Button", Surface(new Color(.23f,.33f,.43f)));
-        theme.SetStylebox("pressed", "Button", Surface(new Color(.08f,.36f,.44f)));
-        theme.SetStylebox("disabled", "Button", Surface(new Color(.12f,.13f,.16f)));
-        var focus = Surface(new Color(0,0,0,0));
+        theme.SetStylebox("normal", "Button", Background(new Color(.16f,.20f,.28f)));
+        theme.SetStylebox("hover", "Button", Background(new Color(.23f,.33f,.43f)));
+        theme.SetStylebox("pressed", "Button", Background(new Color(.08f,.36f,.44f)));
+        theme.SetStylebox("disabled", "Button", Background(new Color(.12f,.13f,.16f)));
+        var focus = Background(new Color(0,0,0,0));
         focus.BorderColor = new Color(.45f,.82f,1f);
         focus.SetBorderWidthAll(Pixels(2));
         theme.SetStylebox("focus", "Button", focus);
         foreach (var type in new[] { "LineEdit", "TextEdit" })
-            theme.SetStylebox("normal", type, Surface(new Color(.045f,.06f,.09f)));
+            theme.SetStylebox("normal", type, Background(new Color(.045f,.06f,.09f)));
 
         var frame = new MarginContainer { Theme = theme };
         layer.AddChild(frame);
         frame.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         foreach (var side in new[] { "left", "right", "top", "bottom" })
-            frame.AddThemeConstantOverride("margin_" + side, Pixels(Narrow && (side=="left" || side=="right") ? 8 : 24));
+            frame.AddThemeConstantOverride("margin_" + side, Pixels(narrow && (side=="left" || side=="right") ? 8 : 24));
         var layout = new VBoxContainer(); frame.AddChild(layout);
         layout.AddChild(new Label { Text=title, AutowrapMode=TextServer.AutowrapMode.WordSmart,
             SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
@@ -128,7 +130,7 @@ internal static class ContentUiLayout
         header.AddChild(actions);
 
         var padding = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        padding.AddThemeConstantOverride("margin_right", Pixels(Narrow?3:12));
+        padding.AddThemeConstantOverride("margin_right", Pixels(narrow?3:12));
         padding.AddThemeConstantOverride("margin_bottom", Pixels(24));
         scroll.AddChild(padding);
         var body = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
