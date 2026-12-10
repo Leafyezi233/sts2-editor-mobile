@@ -127,7 +127,7 @@ public sealed class ContentPackage
         };
         string Value(string value) => value == null ? "（空值）" : System.Text.Json.JsonSerializer.Serialize(value, messageJson);
         static ArgumentException Error(string at, string problem) => new(at + "：" + problem);
-        static void Id(string at, string label, string value)
+        void Id(string at, string label, string value)
         {
             try { RequireId(value); }
             catch (ArgumentException)
