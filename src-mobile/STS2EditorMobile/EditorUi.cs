@@ -490,6 +490,7 @@ public static class EditorUi
                     Note("基础费用不可编辑（特殊费用或当前版本没有可写字段）。");
 
                 foreach (var name in fields.Vars.Keys)
+                {
                     var field = fields.Vars[name];
                     var label = name switch
                     {
@@ -500,6 +501,7 @@ public static class EditorUi
                     rows.AddChild(Stepper(label, previewVars[name], 1,
                         x => { changedVars[name] = x; previewVars[name] = x; RefreshDesc(); },
                         field.Min ?? decimal.MinValue, field.Max ?? decimal.MaxValue));
+                }
                 if (fields.Vars.Count == 0) Note("此项没有可写数值。");
                 Note("描述只读；当前没有可核实的独占本地化键和格式支持。");
             }
