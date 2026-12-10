@@ -14,7 +14,8 @@ namespace STS2EditorMobile;
 public static class SelfTest
 {
     public static string FlagPath => Path.Combine(Patches.PatchDir, "autotest.flag");
-    public static string ShotDir => Path.Combine(Patches.PatchDir, "shots");
+    public static string ShotDir => ProjectSettings.GlobalizePath("user://sts2-editor-smoke/shots");
+    static int _failures;
 
     static Vector2I _orig = new(1711, 962);
     static Window.ModeEnum _origMode = Window.ModeEnum.Windowed;
@@ -39,6 +40,7 @@ public static class SelfTest
         {
             var root = NGame.Instance;
             if (root == null) { ModEntry.Say("AUTOTEST NGame.Instance null"); return; }
+            _failures=0;
             Directory.CreateDirectory(ShotDir);
             try { _orig = DisplayServer.WindowGetSize(); } catch { }
             try { if (RootWindow != null) _origMode = RootWindow.Mode; } catch { }
@@ -46,21 +48,12 @@ public static class SelfTest
 
             Step(root, 1.2, "open panel", () => EditorUi.TogglePanel(), "01_panel_cards");
 
-            // ---- card: edit numbers + rewrite description + save ----
+            // Read-only native panel check. The old description setter is intentionally unavailable;
+            // do not save a patch, replay it into a running model, or touch a real run.
             Step(root, 2.2, "card_0", () => Click(root, "card_0"), "02_card_editor");
-            Step(root, 3.2, "plus x2", () => Click(root, "plus", 2), "03_card_plus");
-            Step(root, 4.2, "open desc page", () => Click(root, "descedit"), null);
-            Step(root, 4.8, "type + apply desc", () =>
-            {
-                if (FindFirst(root, "textedit") is TextEdit te)
-                {
-                    te.Text = "测试：获得{DexterityPower:diff()}点[gold]敏捷[/gold]，获得{ThornsPower:diff()}点[gold]荆棘[/gold]。";
-                    ModEntry.Say("AUTOTEST desc text set");
-                }
-                else ModEntry.Say("AUTOTEST textedit not found");
-                Click(root, "textapply");
-            }, "04_desc_applied");
-            Step(root, 5.8, "save", () => Click(root, "save"), "05_card_saved");
+            Step(root, 4.2, "description is never editable", () => {
+                if (FindFirst(root,"descedit") != null)throw new InvalidOperationException("unexpected writable native description");
+            }, "03_card_readonly_description");
 
             // ---- search filter ----
             Step(root, 6.2, "back", () => Click(root, "back"), null);
@@ -118,12 +111,7 @@ public static class SelfTest
             Step(root, 23.8, "reopen auto", () => EditorUi.TogglePanel(), "19_scale_back_to_auto");
             Step(root, 24.6, "close again", () => Click(root, "close"), null);
 
-            // ---- persistence proof: reload patches.json and re-apply to a fresh read ----
-            Step(root, 25.2, "reapply", () =>
-            {
-                ModEntry.Say("AUTOTEST reapply from disk");
-                Patches.Apply(Patches.Load());
-            }, null);
+            // Actual restart/rollback is a separate isolated run, not a same-process replay.
             Step(root, 26.0, "restore size", () =>
             {
                 Resize(_orig);
@@ -162,7 +150,7 @@ public static class SelfTest
         Later(root, at, () =>
         {
             ModEntry.Say("AUTOTEST step: " + what);
-            try { act(); } catch (Exception e) { ModEntry.Say("AUTOTEST step '" + what + "' threw: " + e.Message); }
+            try { act(); } catch (Exception e) { _failures++; ModEntry.Say("AUTOTEST step '" + what + "' threw: " + e.Message); }
             if (shot != null) Later(root, 0.5, () => Shot(root, shot));
         });
     }
@@ -170,11 +158,11 @@ public static class SelfTest
     static void Click(Node root, string name, int times = 1)
     {
         var node = FindFirst(root, name);
-        if (node is BaseButton b)
+        if (node is BaseButton b && !b.Disabled)
         {
             for (int i = 0; i < times; i++) b.EmitSignal(BaseButton.SignalName.Pressed);
         }
-        else ModEntry.Say("AUTOTEST node not found: " + name);
+        else throw new InvalidOperationException("missing or disabled control: "+name);
     }
 
     /// <summary>How many entries each kind really has, and whether titles repeat (sanity check on ModelDb).</summary>
@@ -190,20 +178,6 @@ public static class SelfTest
                 ModEntry.Say("CENSUS " + kind + " uniqueIds=" + list.Count
                              + " dupTitles=[" + string.Join(",", dupTitles) + "]");
             }
-            try
-            {
-                var dump = string.Join("\n", Patches.Collect("card")
-                    .Select(e => e.Id + "\t" + e.Title));
-                var path = Path.Combine(Patches.PatchDir, "census_cards.txt");
-                File.WriteAllText(path, dump);
-                var buckets = Patches.Collect("card")
-                    .GroupBy(e => e.Id.Contains('.') ? e.Id.Substring(0, e.Id.IndexOf('.')) : "<no-dot>")
-                    .OrderByDescending(g => g.Count())
-                    .Select(g => g.Key + "=" + g.Count());
-                ModEntry.Say("CENSUS id buckets: " + string.Join(" ", buckets) + " -> " + path);
-            }
-            catch (Exception ex) { ModEntry.Say("CENSUS dump failed: " + ex.Message); }
-
             ModEntry.Say("CENSUS raw AllCards=" + (MegaCrit.Sts2.Core.Models.ModelDb.AllCards?.Count() ?? -1)
                          + " AllRelics=" + (MegaCrit.Sts2.Core.Models.ModelDb.AllRelics?.Count() ?? -1)
                          + " AllPotions=" + (MegaCrit.Sts2.Core.Models.ModelDb.AllPotions?.Count() ?? -1)
@@ -214,13 +188,10 @@ public static class SelfTest
 
     static void DumpPatches()
     {
-        try
-        {
-            var txt = File.Exists(Patches.PatchPath) ? File.ReadAllText(Patches.PatchPath) : "<no patches.json>";
-            ModEntry.Say("AUTOTEST patches.json: " + txt.Replace("\n", " ").Replace("\r", ""));
-        }
-        catch (Exception e) { ModEntry.Say("AUTOTEST read failed: " + e.Message); }
-        ModEntry.Say("AUTOTEST done");
+        ModEntry.Say(_failures==0
+            ? "AUTOTEST done (native UI observations only; no save, restart, run or Android assertions)"
+            : "AUTOTEST FAILED steps="+_failures);
+
     }
 
     static void Later(Node root, double seconds, Action act)
