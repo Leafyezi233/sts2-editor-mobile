@@ -17,3 +17,9 @@ Template checks verify expected assembly metadata and resource shape, not
 provenance. Only use a template you built from the project yourself. The two
 samples are intentionally distinct and share all local model IDs to catch
 co-installation collisions in the actual game.
+
+The manifest floor must be 0.114.0. The builder checks direct runtime assembly
+references (the game, Godot, Harmony and the .NET shared framework only),
+exact ZIP entries, and generated class/constructor wiring to the in-module
+runtime base. These structural checks are not a security scan and do not
+verify the safety or provenance of an unknown DLL.

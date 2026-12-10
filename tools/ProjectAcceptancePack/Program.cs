@@ -16,14 +16,14 @@ try
 {
     string output = SafeDestination(args[1]);
     byte[] template = File.ReadAllBytes(args[0]);
-    CheckTemplate(template);
+    var templateRefs = CheckTemplate(template);
     var a = BuildSample(false);
     var b = BuildSample(true);
     Check(LocalIds(a).SequenceEqual(LocalIds(b)), "A/B local IDs must match.");
     var zipA = PackageExporter.BuildModZip(a, template);
     var zipB = PackageExporter.BuildModZip(b, template);
-    var typesA = Verify(a, zipA);
-    var typesB = Verify(b, zipB);
+    var typesA = Verify(a, zipA, templateRefs);
+    var typesB = Verify(b, zipB, templateRefs);
     Check(!typesA.Overlaps(typesB), "A/B generated type identities overlap.");
 
     Directory.CreateDirectory(output);
@@ -77,7 +77,26 @@ static void Write(string path, byte[] bytes)
     stream.Write(bytes);
 }
 
-static void CheckTemplate(byte[] template)
+static HashSet<string> CheckReferences(ModuleDefinition module)
+{
+    // This checks direct AssemblyRef names only. The trusted input must be the
+    // locally compiled runtime, not an arbitrary DLL that passes metadata checks.
+    var platform = Directory.EnumerateFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "*.dll")
+        .Select(f => Path.GetFileNameWithoutExtension(f)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var approved = new HashSet<string>(StringComparer.Ordinal) { "sts2", "GodotSharp", "0Harmony" };
+    var actual = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var r in module.AssemblyReferences)
+    {
+        Check(!r.Name.Contains("Editor", StringComparison.OrdinalIgnoreCase) &&
+            !r.Name.StartsWith("Mono.Cecil", StringComparison.OrdinalIgnoreCase) &&
+            (approved.Contains(r.Name) || platform.Contains(r.Name)),
+            "运行时程序集包含意外依赖：" + r.FullName);
+        Check(actual.Add(r.FullName), "运行时程序集包含重复依赖：" + r.FullName);
+    }
+    return actual;
+}
+
+static HashSet<string> CheckTemplate(byte[] template)
 {
     // Cecil reads metadata, not an executable assembly load.
     using var input = new MemoryStream(template);
@@ -89,6 +108,29 @@ static void CheckTemplate(byte[] template)
         "需要本项目实际构建的游戏运行时模板 Sts2ContentTemplate.dll；不是已导出的 MOD，也不是合成测试模板。");
     Check(mod.Resources.Count == 0,
         "运行时模板不应内嵌任何文件；请使用未打包且没有额外资源的模板。");
+    var references = CheckReferences(mod);
+    foreach (var category in new[] { "Cards", "Relics", "Events", "Characters", "CardPools" })
+        ExpectedBase(mod, category);
+    return references;
+}
+
+static (TypeDefinition Type, MethodDefinition Constructor) ExpectedBase(ModuleDefinition module, string category)
+{
+    string typeName = category switch
+    {
+        "Cards" => "DefinedCard",
+        "Relics" => "DefinedRelic",
+        "Events" => "DefinedEvent",
+        "Characters" => "DefinedCharacter",
+        "CardPools" => "DefinedCharacterPool",
+        _ => throw new InvalidDataException("Unexpected generated model category: " + category)
+    };
+    var type = module.Types.SingleOrDefault(t => t.FullName == "Sts2ContentRuntime." + typeName);
+    Check(type is { IsAbstract: true, IsClass: true }, "Missing abstract template model: " + typeName);
+    var ctor = type!.Methods.SingleOrDefault(m => m.IsConstructor && !m.IsStatic &&
+        m.Parameters.Count == 1 && m.Parameters[0].ParameterType.MetadataType == MetadataType.String);
+    Check(ctor is { HasBody: true }, "Missing template constructor: " + typeName + "(string)");
+    return (type, ctor!);
 }
 
 static ContentPackage BuildSample(bool second)
@@ -167,7 +209,7 @@ static IEnumerable<(string Category, string Id)> LocalIds(ContentPackage p)
     }
 }
 
-static HashSet<string> Verify(ContentPackage p, byte[] data)
+static HashSet<string> Verify(ContentPackage p, byte[] data, HashSet<string> templateRefs)
 {
     string id = "Sts2Content_" + p.PackageId;
     string prefix = id + "/";
@@ -181,7 +223,7 @@ static HashSet<string> Verify(ContentPackage p, byte[] data)
     Check(m.GetProperty("id").GetString() == id && m.GetProperty("name").GetString() == p.Name &&
         m.GetProperty("has_dll").GetBoolean() && !m.GetProperty("has_pck").GetBoolean() &&
         m.GetProperty("dependencies").GetArrayLength() == 0 &&
-        m.GetProperty("min_game_version").GetString() == "0.111.0", "Invalid manifest.");
+        m.GetProperty("min_game_version").GetString() == "0.114.0", "Invalid manifest; samples require min_game_version 0.114.0.");
     using var sideFile = zip.GetEntry(prefix + "content.json")!.Open();
     var side = JsonSerializer.Deserialize<ContentPackage>(sideFile)!;
     using var dllFile = zip.GetEntry(prefix + id + ".dll")!.Open();
@@ -190,6 +232,7 @@ static HashSet<string> Verify(ContentPackage p, byte[] data)
     buf.Position = 0;
     using var asm = AssemblyDefinition.ReadAssembly(buf);
     Check(asm.Name.Name == id && asm.MainModule.Name == id + ".dll", "Invalid assembly name.");
+    Check(CheckReferences(asm.MainModule).SetEquals(templateRefs), "Export changes the runtime assembly references.");
     Check(asm.MainModule.Resources.Count == 1 &&
         asm.MainModule.Resources[0] is EmbeddedResource && asm.MainModule.Resources[0].Name == "content.json",
         "Unexpected DLL resources.");
@@ -204,8 +247,19 @@ static HashSet<string> Verify(ContentPackage p, byte[] data)
     foreach (var t in asm.MainModule.Types.Where(t => t.Namespace.StartsWith("Sts2ContentRuntime.", StringComparison.Ordinal)))
     {
         string suffix = t.Namespace["Sts2ContentRuntime.".Length..];
-        var ctor = t.Methods.Single(mo => mo.IsConstructor);
-        string localId = (string)ctor.Body.Instructions.Single(i => i.OpCode == OpCodes.Ldstr).Operand;
+        var (baseType, baseCtor) = ExpectedBase(asm.MainModule, suffix);
+        Check(t is { IsClass: true, IsAbstract: false, IsSealed: true } &&
+            t.BaseType is TypeDefinition parent && ReferenceEquals(parent, baseType),
+            "Generated model must inherit the matching in-module base: " + t.FullName);
+        var ctor = t.Methods.Single(m => m.IsConstructor);
+        Check(ctor is { IsPublic: true, IsStatic: false, HasBody: true } && ctor.Parameters.Count == 0,
+            "Generated model lacks the expected public parameterless constructor: " + t.FullName);
+        var il = ctor.Body.Instructions;
+        Check(il.Count == 4 && il[0].OpCode == OpCodes.Ldarg_0 &&
+            il[1].OpCode == OpCodes.Ldstr && il[1].Operand is string &&
+            il[2].OpCode == OpCodes.Call && il[2].Operand is MethodDefinition called && ReferenceEquals(called, baseCtor) &&
+            il[3].OpCode == OpCodes.Ret, "Generated constructor does not pass the content ID to the expected in-module base: " + t.FullName);
+        string localId = (string)il[1].Operand;
         Check(known.Remove((suffix, localId)) && names.Add(t.FullName), "Unexpected or duplicate generated model.");
     }
     Check(known.Count == 0, "Missing generated models.");
@@ -229,7 +283,7 @@ static string AcceptanceNotes(ContentPackage a, ContentPackage b)
     return """
 # STS2 Windows 真机待验收样本
 
-这两个 ZIP 已做结构校验，并非游戏通过记录。需在独立测试档、与模板编译一致的游戏版本上手工验收；勿用于主档。
+这两个 ZIP 已做结构校验，并非游戏通过记录。需在独立测试档、与模板编译一致的游戏版本（最低 0.114.0）上手工验收；勿用于主档。
 
 | 包 | 角色 | 开局生命 / 金币 | 初始牌组 | 初始遗物 | 付费路线 | 免费路线 |
 |---|---|---|---|---|---|---|
