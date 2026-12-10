@@ -209,6 +209,32 @@ static IEnumerable<(string Category, string Id)> LocalIds(ContentPackage p)
     }
 }
 
+// Frozen fixture identities in their emitted metadata order. Do not derive them
+// by calling PackageExporter (or by hashing IDs at test time): the fixture is the
+// independent compatibility oracle for these existing sample model names.
+static (string Category, string Id, string Name)[] GoldenModels(string packageId) => packageId switch
+{
+    "accept_story_a" => new (string, string, string)[]
+    {
+        ("Cards", "pool_guard", "Custom638056CC63A810980EE3B91DCC205A8D5528D0EECAFFBC3B5F3E52B7C24FE6EC"),
+        ("Cards", "starter_hit", "Custom635F3AE999FCF13CEEAA5C7995B20E61C31B5545137AA1DB3B922CF776C08FBF"),
+        ("Relics", "starter_charm", "CustomE8F9E2A2F27DFD922151B34711BBF8E4F9862A19169B4B3C5723ABEAD12A95C3"),
+        ("Events", "waystation", "Custom1629268533EAA3D3C8E5E2781A8A963C27FF4BF05B75C94487ADF217FB404D24"),
+        ("Characters", "traveler", "Custom7623BF268976CBA583E724B41F6D800EC29612785757338311EE2C7100BBA546"),
+        ("CardPools", "traveler", "CustomB2F1FEF947AEC3E15D16D6CEBED9D2D41D37BFB3B4DBCD901EBC29CEE484A7C1"),
+    },
+    "accept_story_b" => new (string, string, string)[]
+    {
+        ("Cards", "pool_guard", "Custom2015065B77BFE3A077BA3F66DE9EA04AADC0F101C71CF855D2C0D229CA639C58"),
+        ("Cards", "starter_hit", "Custom97B1CA7AEBEACFF1687A048EB7173CFE9A9B1D0B6CAC6AFA3D098307AF6D527B"),
+        ("Relics", "starter_charm", "Custom637A6F575E77C6B787A23327206D4E8E74E01A20D06BE14D4F64F217E12BA4C9"),
+        ("Events", "waystation", "CustomC56D1742698E6A3C2CE39CEB3DD167E8A047295BB44914CCDDE155BDF084D955"),
+        ("Characters", "traveler", "Custom85B8B6BED336164C04DB595684E8D5F22F0CD02431D6F68B23F813377FD3175E"),
+        ("CardPools", "traveler", "Custom5343C5275C26209909AF89A074ACB3EC2EE374F9ED91771309A2EE7A4C6FD2F8"),
+    },
+    _ => throw new InvalidDataException("No stable model fixture for " + packageId),
+};
+
 static HashSet<string> Verify(ContentPackage p, byte[] data, HashSet<string> templateRefs)
 {
     string id = "Sts2Content_" + p.PackageId;
@@ -244,6 +270,8 @@ static HashSet<string> Verify(ContentPackage p, byte[] data, HashSet<string> tem
     Check(JsonSerializer.Serialize(side) == expectedJson && JsonSerializer.Serialize(restored) == expectedJson, "Exported project content differs.");
     var known = LocalIds(p).ToHashSet();
     var names = new HashSet<string>(StringComparer.Ordinal);
+    var golden = GoldenModels(p.PackageId);
+    int position = 0;
     foreach (var t in asm.MainModule.Types.Where(t => t.Namespace.StartsWith("Sts2ContentRuntime.", StringComparison.Ordinal)))
     {
         string suffix = t.Namespace["Sts2ContentRuntime.".Length..];
@@ -260,9 +288,14 @@ static HashSet<string> Verify(ContentPackage p, byte[] data, HashSet<string> tem
             il[2].OpCode == OpCodes.Call && il[2].Operand is MethodDefinition called && ReferenceEquals(called, baseCtor) &&
             il[3].OpCode == OpCodes.Ret, "Generated constructor does not pass the content ID to the expected in-module base: " + t.FullName);
         string localId = (string)il[1].Operand;
+        Check(position < golden.Length, "Unexpected generated model: " + t.FullName);
+        var expected = golden[position++];
+        Check((suffix, localId, t.Name) == expected,
+            $"Golden model mismatch for {p.PackageId} at position {position}: " +
+            $"expected {expected.Category}/{expected.Id}/{expected.Name}, actual {suffix}/{localId}/{t.Name}.");
         Check(known.Remove((suffix, localId)) && names.Add(t.FullName), "Unexpected or duplicate generated model.");
     }
-    Check(known.Count == 0, "Missing generated models.");
+    Check(known.Count == 0 && position == golden.Length, "Missing generated models.");
     return names;
 }
 

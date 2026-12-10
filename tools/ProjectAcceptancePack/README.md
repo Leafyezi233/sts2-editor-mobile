@@ -23,3 +23,14 @@ references (the game, Godot, Harmony and the .NET shared framework only),
 exact ZIP entries, and generated class/constructor wiring to the in-module
 runtime base. These structural checks are not a security scan and do not
 verify the safety or provenance of an unknown DLL.
+
+Each fixture has an ordered golden table for the emitted type names,
+including both cards, the event, the relic, the character and its card pool.
+The table is independent of the exporter; changing name generation or
+reordering generated definitions makes the structural check fail.
+
+To exercise the negative controls with a metadata-only template in a disposable
+checkout, replace emitted type names with fresh names once, then restore the
+exporter and reverse only its card emission order. Each altered exporter should
+fail with `Golden model mismatch` before creating an output directory. Restore
+the actual exporter before generating Windows acceptance samples.
