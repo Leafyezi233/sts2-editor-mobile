@@ -31,10 +31,10 @@ public static class PackageExporter
                 id, name = package.Name, version = "0.1.0", author = "Content author",
                 description = "Created with STS2 mobile content editor",
                 dependencies = Array.Empty<string>(), has_pck = false, has_dll = true,
-                affects_gameplay = true, min_game_version = "0.111.0"
+                affects_gameplay = true, min_game_version = "0.114.0"
             }));
             Add("content.json", JsonSerializer.SerializeToUtf8Bytes(package, new JsonSerializerOptions { WriteIndented = true }));
-            Add("README.txt", Encoding.UTF8.GetBytes("Extract this folder into the game's mods directory. Enable it and restart the game. Editor is not required. v0.111 only; single-player experimental content. Keep package/card/relic/event/character IDs unchanged for existing saves. Character/relic/event gameplay is unverified. Schema 3 packages need this editor/runtime version; old exported DLLs are not updated automatically. Visuals use built-in placeholder art; custom image import is not included. Do not uninstall content used by an active save. Android compatibility requires validation with your launcher."));
+            Add("README.txt", Encoding.UTF8.GetBytes("Extract this folder into the game's mods directory. Enable it and restart the game. Editor is not required. Targets v0.114.0; single-player experimental content. The minimum version is not a compatibility guarantee for other game patches. Keep package/card/relic/event/character IDs unchanged for existing saves. Character/relic/event gameplay is unverified. Schema 3 packages need this editor/runtime version; old exported DLLs are not updated automatically. Visuals use built-in placeholder art; custom image import is not included. Do not uninstall content used by an active save. Android compatibility requires validation with your launcher."));
         }
         return output.ToArray();
     }

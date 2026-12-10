@@ -56,7 +56,7 @@ using (var generated = AssemblyDefinition.ReadAssembly(new MemoryStream(PackageE
 }
 using (var zip = new System.IO.Compression.ZipArchive(new MemoryStream(PackageExporter.BuildModZip(extended,template))))
 using (var manifest = System.Text.Json.JsonDocument.Parse(zip.GetEntry("Sts2Content_extended/Sts2Content_extended.json")!.Open()))
-    Check(manifest.RootElement.GetProperty("min_game_version").GetString()=="0.111.0" && !manifest.RootElement.TryGetProperty("minGameVersion",out _), "manifest uses observed workshop version field");
+    Check(manifest.RootElement.GetProperty("min_game_version").GetString()=="0.114.0" && !manifest.RootElement.TryGetProperty("minGameVersion",out _), "manifest uses observed workshop version field");
 var legacy = System.Text.Json.JsonSerializer.Deserialize<CardDefinition>("{}")!;
 Check(legacy.Type=="Auto" && legacy.Pool=="IroncladCardPool" && legacy.Rarity=="Common" && legacy.UpgradedCost==null && legacy.Keywords.Count==0, "legacy omitted attributes retain defaults");
 foreach (var mutate in new Action<CardDefinition>[] { c=>c.Pool="bad", c=>c.Type="bad",c=>c.Rarity="bad",c=>c.UpgradedCost=10,c=>c.Keywords.Add("bad"),c=>c.Effects[0].Kind="bad" })
