@@ -37,6 +37,7 @@ public sealed class SavedRun
 public sealed class JournalData
 {
     public string format { get; set; } = "sts2em-journal/1";
+    public string cardRecordKind => "historical-patch-snapshots";
     public List<JournalCustomCard> missingCards { get; set; } = new();
     public List<SavedRun> savedRuns { get; set; } = new();
 }
@@ -66,35 +67,33 @@ public static class Journal
         ModEntry.Say("JOURNAL saved cards=" + data.missingCards.Count + " runs=" + data.savedRuns.Count);
     }
 
-    /// <summary>Collect every currently patched card as a materialisable custom card.</summary>
+    /// <summary>Collect validated saved patch definitions, not an inventory of live or currently active cards.</summary>
     public static int SyncFromPatches()
     {
         var data = Load();
         var pf = Patches.Load();
         int add = 0;
-        foreach (var p in pf.cards)
+        bool updated = false;
+        foreach (var valid in Patches.Validated(pf, "card"))
         {
-            if (!string.Equals(p.kind ?? "card", "card", StringComparison.OrdinalIgnoreCase))
-            {
-                ModEntry.Say("JOURNAL skip non-card patch " + p.kind + "/" + p.id);
-                continue;
-            }
-            var model = Patches.Resolve("card", p.id) as CardModel;
-            if (model == null) continue;
+            var p = valid.Patch;
+            if (valid.Model is not CardModel model || (p.cost == null && p.vars.Count == 0)) continue;
             var existing = data.missingCards.FirstOrDefault(c => string.Equals(c.id, p.id, StringComparison.OrdinalIgnoreCase));
             var entry = existing ?? new JournalCustomCard();
             entry.id = p.id;
             entry.title = Patches.TitleOf(model);
-            entry.description = p.description ?? Patches.RawDescOf(model);
+            entry.description = Patches.RawDescOf(model);
             entry.type = Patches.StrProp(model, "Type") ?? "Attack";
             entry.rarity = Patches.StrProp(model, "Rarity") ?? "Common";
             entry.target = Patches.StrProp(model, "TargetType") ?? "AnyEnemy";
-            entry.cost = Patches.GetCost(model);
-            entry.canonicalCost = Patches.GetCanonicalCost(model);
-            entry.vars = p.vars;
+            entry.cost = p.cost ?? Patches.GetCost(model);
+            entry.canonicalCost = p.cost ?? Patches.GetCanonicalCost(model);
+            entry.vars = new(p.vars);
             if (existing == null) { data.missingCards.Add(entry); add++; }
+            updated = true;
         }
-        Save(data); // Existing entries may have changed even when no IDs were added.
+        // Keep prior snapshots even if their patch was removed, invalidated or archived.
+        if (updated) Save(data);
         return add;
     }
 

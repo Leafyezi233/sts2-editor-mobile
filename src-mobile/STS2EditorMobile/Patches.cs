@@ -19,6 +19,7 @@ public sealed class Entry
     public string Id = "";
     public string Title = "";
     public bool IsOriginal;
+    public bool ConflictingId;
     public AbstractModel? Model;
 }
 
@@ -57,7 +58,7 @@ public static class Patches
     };
     static void ValidateFile(PatchFile pf)
     {
-        if (pf.format != "sts2em-patches/1" || pf.cards == null || pf.cards.Any(c => c == null || c.vars == null || string.IsNullOrWhiteSpace(c.id)))
+        if (pf.format != "sts2em-patches/1" || pf.cards == null || pf.archivedPatches == null || pf.cards.Any(c => c == null || c.vars == null || string.IsNullOrWhiteSpace(c.id)))
             throw new InvalidDataException("补丁格式无效；已停止操作，原文件保留。");
     }
     public static PatchFile Load() => SafeJsonFile.Load(PatchPath, () => new PatchFile(), FileOptions, ValidateFile);
@@ -198,22 +199,18 @@ public static class Patches
         catch (Exception e) { return "<" + e.GetType().Name + ">"; }
     }
 
-    static readonly FieldInfo? TransField =
-        typeof(LocTable).GetField("_translations", BindingFlags.Instance | BindingFlags.NonPublic);
-
-    static LocString? DescStringOf(object model)
+    static IEnumerable<LocString> DescriptionStrings(object model)
     {
         foreach (var name in new[] { "DynamicDescription", "Description", "InitialDescription" })
         {
-            try
-            {
-                var v = PropOf(model, name)?.GetValue(model) as LocString;
-                if (v != null) return v;
-            }
+            LocString? value = null;
+            try { value = PropOf(model, name)?.GetValue(model) as LocString; }
             catch { }
+            if (value != null) yield return value;
         }
-        return null;
     }
+
+    static LocString? DescStringOf(object model) => DescriptionStrings(model).FirstOrDefault();
 
     /// <summary>Unformatted template text (placeholders like {Damage:diff()} left intact).</summary>
     public static string RawDescOf(object model)
@@ -228,26 +225,17 @@ public static class Patches
         catch { return ""; }
     }
 
-    /// <summary>
-    /// Rewrites the localization entry that backs a model's description.
-    /// Game text is not stored on the model: LocString is a (table,key) pointer, so the write has to land
-    /// in LocManager's translation dictionary.
-    /// </summary>
-    static LegacyPatchPolicy.Field<string>? DescriptionField(object model)
+    // Diagnostic only. The accessible model catalog is not a complete list of consumers
+    // of a localization key, so even a single observed owner never enables writes.
+    internal static string[] KnownSharedDescriptionModels(Entry selected)
     {
-        try
-        {
-            var ls = DescStringOf(model);
-            var reread = DescStringOf(model);
-            if (ls == null || reread == null || ls.LocTable != reread.LocTable || ls.LocEntryKey != reread.LocEntryKey)
-                return null;
-            var table = LocManager.Instance?.GetTable(ls.LocTable);
-            if (table != null && TransField?.GetValue(table) is Dictionary<string, string> dict
-                && dict.TryGetValue(ls.LocEntryKey, out var previous))
-                return new(previous, value => dict[ls.LocEntryKey] = value);
-        }
-        catch { }
-        return null;
+        if (selected.Model == null) return Array.Empty<string>();
+        var keys = DescriptionStrings(selected.Model).Select(ls => (ls.LocTable, ls.LocEntryKey)).ToHashSet();
+        if (keys.Count == 0) return Array.Empty<string>();
+        return new[] { "card", "relic", "potion", "event", "character" }.SelectMany(Collect)
+            .Where(e => e.Model != null && !ReferenceEquals(e.Model, selected.Model))
+            .Where(e => DescriptionStrings(e.Model!).Any(ls => keys.Contains((ls.LocTable, ls.LocEntryKey))))
+            .Select(e => e.Id).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(id => id).ToArray();
     }
 
     static bool IsOriginal(AbstractModel model) => model.GetType().Assembly == typeof(CardModel).Assembly;
@@ -256,7 +244,7 @@ public static class Patches
     {
         var vars = new Dictionary<string, LegacyPatchPolicy.Field<decimal>>(StringComparer.OrdinalIgnoreCase);
         if (!LegacyPatchPolicy.EditableKind(kind) || !IsOriginal(model))
-            return new(null, vars, null);
+            return new(null, vars);
 
         // Reject transient/copy-on-read values. Setting them would appear to save but
         // would not update the canonical DynamicVar the model uses.
@@ -282,7 +270,7 @@ public static class Patches
             }
             catch { }
         }
-        return new(cost, vars, DescriptionField(model));
+        return new(cost, vars);
     }
 
     internal static string Preview(AbstractModel model, string raw, IReadOnlyDictionary<string, decimal> values) =>
@@ -321,58 +309,68 @@ public static class Patches
                 "character" => ModelDb.AllCharacters ?? Enumerable.Empty<CharacterModel>(),
                 _ => Enumerable.Empty<AbstractModel>(),
             };
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
             foreach (var m in src.OrderByDescending(IsOriginal))
             {
                 var id = IdOf(m);
-                if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
-                list.Add(new Entry { Kind = kind, Id = id, Title = TitleOf(m), Model = m, IsOriginal = IsOriginal(m) });
+                if (string.IsNullOrEmpty(id)) continue;
+                if (seen.TryGetValue(id, out var prior))
+                {
+                    if (!ReferenceEquals(prior.Model, m)) prior.ConflictingId = true;
+                    continue;
+                }
+                var entry = new Entry { Kind = kind, Id = id, Title = TitleOf(m), Model = m, IsOriginal = IsOriginal(m) };
+                seen.Add(id, entry);
+                list.Add(entry);
             }
         }
         catch (Exception e) { ModEntry.Say("PATCH collect failed: " + kind + " " + e.Message); }
         return list;
     }
 
-    public static AbstractModel? Resolve(string kind, string id)
-    {
-        try
-        {
-            var kinds = string.IsNullOrEmpty(kind) ? new[] { "card", "relic", "potion", "event" } : new[] { kind };
-            foreach (var k in kinds)
-            {
-                var hit = Collect(k).FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase))
-                          ?? Collect(k).FirstOrDefault(e => string.Equals(e.Title, id, StringComparison.OrdinalIgnoreCase));
-                if (hit?.Model != null) return hit.Model;
-            }
-        }
-        catch { }
-        return null;
-    }
+    // Startup, Journal, and other consumers resolve and validate records identically.
+    internal sealed record ValidatedPatch(CardPatch Patch, AbstractModel Model, List<LegacyPatchPolicy.Write> Writes);
 
-    // ---------- apply ----------
-
-    public static int Apply(PatchFile pf)
+    internal static IEnumerable<ValidatedPatch> Validated(PatchFile pf, string? onlyKind = null)
     {
-        int applied = 0;
-        foreach (var category in pf.cards.GroupBy(LegacyPatchPolicy.KindOf))
+        foreach (var category in pf.cards.GroupBy(LegacyPatchPolicy.KindOf).Where(g => onlyKind == null || g.Key == onlyKind))
         {
             var kind = category.Key;
             var originals = Collect(kind).Where(e => e.IsOriginal).ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
             foreach (var group in category.GroupBy(p => p.id, StringComparer.OrdinalIgnoreCase))
             {
                 var p = group.First();
+                ValidatedPatch valid;
                 try
                 {
                     if (!LegacyPatchPolicy.EditableKind(kind)) throw new InvalidDataException("此类原版模型只读或不支持。");
                     if (group.Skip(1).Any()) throw new InvalidDataException("重复补丁 ID。");
                     if (!originals.TryGetValue(p.id, out var entry) || entry.Model == null)
                         throw new InvalidDataException("找不到原版模型的精确 ID。");
-                    var writes = LegacyPatchPolicy.Plan(p, EditableFields(kind, entry.Model));
-                    LegacyPatchPolicy.Commit(writes);
-                    if (writes.Count > 0) applied++;
+                    if (entry.ConflictingId) throw new InvalidDataException("有不同模型占用同一 ID，不会猜测目标。");
+                    valid = new(p, entry.Model, LegacyPatchPolicy.Plan(p, EditableFields(kind, entry.Model)));
                 }
-                catch (Exception e) { ModEntry.Say($"PATCH skipped/failed: {kind} '{p.id}': {e.Message}"); }
+                catch (Exception e)
+                {
+                    ModEntry.Say($"PATCH rejected: {kind} '{p.id}': {e.Message}");
+                    continue;
+                }
+                yield return valid;
             }
+        }
+    }
+
+    public static int Apply(PatchFile pf)
+    {
+        int applied = 0;
+        foreach (var valid in Validated(pf))
+        {
+            try
+            {
+                LegacyPatchPolicy.Commit(valid.Writes);
+                if (valid.Writes.Count > 0) applied++;
+            }
+            catch (Exception e) { ModEntry.Say($"PATCH failed: {LegacyPatchPolicy.KindOf(valid.Patch)} '{valid.Patch.id}': {e.Message}"); }
         }
         ModEntry.Say($"PATCH done, {applied}/{pf.cards.Count} entries changed");
         return applied;

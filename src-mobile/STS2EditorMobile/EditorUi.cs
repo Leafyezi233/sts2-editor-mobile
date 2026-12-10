@@ -180,14 +180,14 @@ public static class EditorUi
         Font(patchCount, 17);
         header.AddChild(patchCount);
 
-        var journalBtn = new Button { Name = "journal", Text = "日志 / Journal", CustomMinimumSize = V(170, 56) };
+        var journalBtn = new Button { Name = "journal", Text = "记录快照", CustomMinimumSize = V(170, 56) };
         Font(journalBtn, 19);
         journalBtn.Pressed += () =>
         {
             try
             {
                 int added = Journal.SyncFromPatches();
-                patchCount.Text = "journal +" + added + ", cards " + Journal.Load().missingCards.Count;
+                patchCount.Text = "新增快照 " + added + "，历史 " + Journal.Load().missingCards.Count;
                 ModEntry.Say("UI journal sync +" + added);
             }
             catch (Exception e) { patchCount.Text = "同步失败：" + e.Message; ModEntry.Say("UI journal failed: " + e.Message); }
@@ -223,7 +223,7 @@ public static class EditorUi
         Font(search, 20);
         searchRow.AddChild(search);
 
-        var onlyPatched = new CheckButton { Name = "onlypatched", Text = "仅已改", CustomMinimumSize = V(150, 56) };
+        var onlyPatched = new CheckButton { Name = "onlypatched", Text = "仅有补丁", CustomMinimumSize = V(150, 56) };
         Font(onlyPatched, 18);
         searchRow.AddChild(onlyPatched);
 
@@ -258,7 +258,7 @@ public static class EditorUi
             foreach (var child in list.GetChildren()) child.QueueFree();
 
             var all = new PatchFile();
-            try { all = Patches.Load(); patchCount.Text = "补丁 / patches: " + all.cards.Count; }
+            try { all = Patches.Load(); patchCount.Text = "已存补丁: " + all.cards.Count; }
             catch (Exception ex) { patchCount.Text = "读取失败，文件未修改：" + ex.Message; }
             var patched = new HashSet<string>(
                 all.cards
@@ -277,7 +277,7 @@ public static class EditorUi
 
                 var b = new Button
                 {
-                    Text = (!e.IsOriginal ? "[第三方·只读] " : isPatched ? "* " : "") + e.Title + "   " + e.Id,
+                    Text = (e.ConflictingId ? "[ID 冲突·只读] " : !e.IsOriginal ? "[第三方·只读] " : isPatched ? "* " : "") + e.Title + "   " + e.Id,
                     Alignment = HorizontalAlignment.Left,
                     CustomMinimumSize = V(0, 56),
                 };
@@ -355,29 +355,25 @@ public static class EditorUi
             var id = entry.Id;
             var kind = entry.Kind;
             var fields = Patches.EditableFields(kind, model);
-            bool readOnly = !entry.IsOriginal || !LegacyPatchPolicy.EditableKind(kind);
-            var originalText = fields.Description?.Before ?? Patches.RawDescOf(model);
+            bool readOnly = entry.ConflictingId || !entry.IsOriginal || !LegacyPatchPolicy.EditableKind(kind);
+            var originalText = Patches.RawDescOf(model);
             CardPatch? previous = null;
+            LegacyPatchPolicy.Diagnosis? diagnosis = null;
             string? loadError = null;
-            bool hasRecord = false;
-            if (!readOnly)
+            CardPatch[] records = Array.Empty<CardPatch>();
+            try
             {
-                try
+                records = Patches.Load().cards.Where(p => LegacyPatchPolicy.Matches(p, kind, id)).ToArray();
+                if (records.Length > 1) throw new System.IO.InvalidDataException("同一 ID 有重复补丁，不会合并或回放。");
+                if (records.Length == 1 && !readOnly)
                 {
-                    var records = Patches.Load().cards.Where(p => LegacyPatchPolicy.Matches(p, kind, id)).ToArray();
-                    hasRecord = records.Length > 0;
-                    if (records.Length > 1) throw new System.IO.InvalidDataException("同一 ID 有重复补丁。");
-                    if (hasRecord)
-                    {
-                        LegacyPatchPolicy.Plan(records[0], fields);
-                        previous = records[0];
-                    }
+                    diagnosis = LegacyPatchPolicy.Diagnose(records[0], fields);
+                    if (diagnosis.Issues.Count == 0) previous = records[0];
                 }
-                catch (Exception e) { loadError = e.Message; }
             }
+            catch (Exception e) { loadError = e.Message; }
 
             int? changedCost = null;
-            string? changedDescription = null;
             var changedVars = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
             var previewVars = fields.Vars.ToDictionary(x => x.Key, x => x.Value.Before, StringComparer.OrdinalIgnoreCase);
             if (previous != null)
@@ -435,24 +431,21 @@ public static class EditorUi
             };
             desc.AddThemeFontSizeOverride("normal_font_size", S(19));
 
-            void RefreshDesc() => desc.Text = ToBbcode(Patches.Preview(model,
-                changedDescription ?? previous?.description ?? originalText, previewVars));
+            void RefreshDesc() => desc.Text = ToBbcode(Patches.Preview(model, originalText, previewVars));
 
             rows.AddChild(desc);
             RefreshDesc();
 
-            string scope = !entry.IsOriginal ? "第三方模型只读；自建内容请回独立创作入口编辑。" : kind switch
+            string scope = entry.ConflictingId ? "不同模型占用同一 ID，因此此项只读。" : !entry.IsOriginal ? "第三方模型只读；自建内容请回独立创作入口编辑。" : kind switch
             {
                 "character" => "原版角色只读；不修改属性、资源、解锁或行为脚本。",
-                "event" => "只列出可访问的现有数值和描述；不修改选项、分支、奖励脚本或事件池。",
+                "event" => "只修改可验证的现有数值；描述、选项、分支、奖励脚本和事件池只读。",
                 "potion" => "只修改现有药水的可访问字段；不能新建药水或修改行为脚本。",
                 _ => "只修改此模型当前可访问的现有字段；不修改行为脚本。"
             };
             var scopeLabel = new Label { Text = scope, AutowrapMode = TextServer.AutowrapMode.WordSmart };
             Font(scopeLabel, 16);
             rows.AddChild(scopeLabel);
-            if (readOnly) return;
-
             var patchHint = new Label
             {
                 Text = "预览不修改游戏。保存或移除后需重启游戏；本地补丁不会随独立包导出。",
@@ -468,10 +461,23 @@ public static class EditorUi
                 rows.AddChild(label);
             }
 
-            if (loadError != null)
-                Note("现有补丁不可编辑：" + loadError + (hasRecord ? "。可移除此条补丁。" : ""));
+            if (loadError != null) Note("现有补丁无法使用：" + loadError);
+            if (readOnly && records.Length > 0)
+                Note("发现这个 ID 的旧补丁。此版不回放这些补丁，原文仍在 patches.json；可以显式归档，不会删除旧数据。");
+            if (records.Any(record => record.description != null))
+            {
+                var shared = Patches.KnownSharedDescriptionModels(entry);
+                if (shared.Length > 0) Note("发现共用描述键的其他模型：" + string.Join("、", shared));
+                Note("旧描述没有语言标记且可能涉及共享键或格式；原文会保留，不会在当前语言覆盖游戏文本。");
+            }
 
-            if (loadError == null)
+            bool needsMigration = diagnosis is { Issues.Count: > 0 };
+            if (needsMigration && diagnosis != null)
+            {
+                Note("以下字段不支持，原记录不会回放：" + string.Join("；", diagnosis.Issues));
+                Note(diagnosis.Kept.Count == 0 ? "没有可迁移字段。" : "可恢复字段：" + string.Join("；", diagnosis.Kept));
+            }
+            if (!readOnly && loadError == null && !needsMigration)
             {
                 if (fields.Cost is { Before: >= 0 } cost)
                     rows.AddChild(Stepper("费用 / Cost", previous?.cost ?? cost.Before, 1,
@@ -480,149 +486,92 @@ public static class EditorUi
                     Note("基础费用不可编辑（特殊费用或当前版本没有可写字段）。");
 
                 foreach (var name in fields.Vars.Keys)
-                {
                     rows.AddChild(Stepper("数值 / " + name, previewVars[name], 1,
                         x => { changedVars[name] = x; previewVars[name] = x; RefreshDesc(); }));
-                }
                 if (fields.Vars.Count == 0) Note("此项没有可写数值。");
-
-                if (fields.Description != null)
-                {
-                    var descEditBtn = new Button { Name = "descedit", Text = "编辑描述文本 / Edit description", CustomMinimumSize = V(0, 56) };
-                    Font(descEditBtn, 19);
-                    descEditBtn.Pressed += () => ShowTextEditor(parent, "描述文本 / Description text",
-                        changedDescription ?? previous?.description ?? originalText, txt =>
-                        {
-                            changedDescription = txt;
-                            RefreshDesc();
-                        });
-                    rows.AddChild(descEditBtn);
-                }
-                else Note("当前本地化没有可写描述条目。");
+                Note("描述只读；当前没有可核实的独占本地化键和格式支持。");
             }
+            if (readOnly && records.Length == 0) return;
+
+            var saveLabel = new Label { Text = "", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+            Font(saveLabel, 16);
+            rows.AddChild(saveLabel);
 
             var footer = new HBoxContainer();
             footer.AddThemeConstantOverride("separation", S(10));
             v.AddChild(footer);
 
-            var saveLabel = new Label { Text = "", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            Font(saveLabel, 16);
-            footer.AddChild(saveLabel);
-
-            var reset = new Button { Name = "reset", Text = "移除补丁", CustomMinimumSize = V(190, 60), Disabled = !hasRecord };
-            Font(reset, 20);
-            var save = new Button { Name = "save", Text = "保存 / Save", CustomMinimumSize = V(190, 60),
-                Disabled = loadError != null || (fields.Cost is not { Before: >= 0 } && fields.Vars.Count == 0 && fields.Description == null) };
-            Font(save, 20);
-            save.Pressed += () =>
+            var reset = new Button { Name = "reset", Text = "归档并停用补丁", CustomMinimumSize = V(190, 60), Disabled = records.Length == 0 };
+            Font(reset, 18);
+            bool finishedArchive = false;
+            void Archive(CardPatch? replacement, string success)
             {
+                if (finishedArchive) return;
                 try
                 {
-                    var draft = LegacyPatchPolicy.Draft(previous, kind, id, changedCost, changedVars, changedDescription);
-                    if (changedCost == null && changedVars.Count == 0 && changedDescription == null)
-                    {
-                        saveLabel.Text = "没有修改。";
-                        return;
-                    }
-                    LegacyPatchPolicy.Plan(draft, Patches.EditableFields(kind, model));
+                    if (replacement != null) LegacyPatchPolicy.Plan(replacement, Patches.EditableFields(kind, model));
                     var pf = Patches.Load();
-                    LegacyPatchPolicy.Replace(pf, kind, id, draft);
+                    LegacyPatchPolicy.ArchiveAndReplace(pf, kind, id, records, replacement);
                     Patches.Save(pf);
-                    previous = draft;
-                    changedCost = null;
-                    changedVars.Clear();
-                    changedDescription = null;
-                    reset.Disabled = false;
-                    saveLabel.Text = "已保存；重启时应用。";
-                }
-                catch (Exception ex) { saveLabel.Text = "保存失败：" + ex.Message; ModEntry.Say("UI save failed: " + ex); }
-            };
-            footer.AddChild(save);
-
-            reset.Pressed += () =>
-            {
-                try
-                {
-                    var pf = Patches.Load();
-                    LegacyPatchPolicy.Replace(pf, kind, id, null);
-                    Patches.Save(pf);
-                    save.Disabled = true;
+                    finishedArchive = true;
                     reset.Disabled = true;
-                    saveLabel.Text = "已移除；重启后不再应用此补丁。";
+                    saveLabel.Text = success + "。原记录已保留于 patches.json 的 archivedPatches；返回后可继续编辑。";
                 }
-                catch (Exception ex) { saveLabel.Text = "移除失败：" + ex.Message; ModEntry.Say("UI reset failed: " + ex); }
-            };
-            footer.AddChild(reset);
+                catch (Exception ex) { saveLabel.Text = "操作失败：" + ex.Message; ModEntry.Say("UI archive failed: " + ex); }
+            }
+
+            if (!readOnly && needsMigration && diagnosis is { Kept.Count: > 0 } migratable)
+            {
+                Note("仅在你选择下方迁移时，才保存可恢复字段；完整旧记录会同时归档。");
+                var migrate = new Button { Name = "migrate", Text = "仅迁移可恢复字段", CustomMinimumSize = V(190, 60) };
+                Font(migrate, 18);
+                migrate.Pressed += () =>
+                {
+                    Archive(migratable.Recoverable, "可恢复字段已保存，重启时应用");
+                    if (finishedArchive) migrate.Disabled = true;
+                };
+                footer.AddChild(migrate);
+            }
+            else if (!readOnly && loadError == null && !needsMigration)
+            {
+                var save = new Button { Name = "save", Text = "保存 / Save", CustomMinimumSize = V(190, 60),
+                    Disabled = fields.Cost is not { Before: >= 0 } && fields.Vars.Count == 0 };
+                Font(save, 20);
+                save.Pressed += () =>
+                {
+                    if (finishedArchive) { saveLabel.Text = "补丁已归档，请返回后再编辑。"; return; }
+                    try
+                    {
+                        if (changedCost == null && changedVars.Count == 0)
+                        {
+                            saveLabel.Text = "没有修改。";
+                            return;
+                        }
+                        var draft = LegacyPatchPolicy.Draft(previous, kind, id, changedCost, changedVars);
+                        LegacyPatchPolicy.Plan(draft, Patches.EditableFields(kind, model));
+                        var pf = Patches.Load();
+                        LegacyPatchPolicy.RequireUnchanged(pf, kind, id, records);
+                        LegacyPatchPolicy.Replace(pf, kind, id, draft);
+                        Patches.Save(pf);
+                        previous = draft;
+                        records = new[] { draft };
+                        changedCost = null;
+                        changedVars.Clear();
+                        reset.Disabled = false;
+                        saveLabel.Text = "已保存；重启时应用。";
+                    }
+                    catch (Exception ex) { saveLabel.Text = "保存失败：" + ex.Message; ModEntry.Say("UI save failed: " + ex); }
+                };
+                footer.AddChild(save);
+            }
+
+            reset.Pressed += () => Archive(null, "已归档，重启后不再应用此补丁");
+            if (records.Length > 0 || (!readOnly && loadError == null && !needsMigration)) footer.AddChild(reset);
         }
         catch (Exception e)
         {
             ModEntry.Say("ShowEditor failed: " + e);
         }
-    }
-
-    /// <summary>Full-screen text page: one big TextEdit, apply or cancel.</summary>
-    static void ShowTextEditor(CanvasLayer parent, string title, string initial, Action<string> onApply)
-    {
-        try
-        {
-            parent.GetNodeOrNull<Control>("textedit_editor")?.QueueFree();
-
-            var panel = new Control { Name = "textedit_editor" };
-            panel.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-            parent.AddChild(panel);
-
-            var opaque = new ColorRect { Color = new Color(0.05f, 0.05f, 0.08f, 1f) };
-            opaque.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-            panel.AddChild(opaque);
-
-            var margin = new MarginContainer();
-            margin.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-            foreach (var side in new[] { "margin_left", "margin_right", "margin_top", "margin_bottom" })
-                margin.AddThemeConstantOverride(side, S(20));
-            panel.AddChild(margin);
-
-            var v = new VBoxContainer();
-            v.AddThemeConstantOverride("separation", S(10));
-            margin.AddChild(v);
-
-            var head = new HBoxContainer();
-            head.AddThemeConstantOverride("separation", S(10));
-            v.AddChild(head);
-
-            var label = new Label { Text = title, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            Font(label, 24);
-            head.AddChild(label);
-
-            var cancel = new Button { Name = "textcancel", Text = "取消 / Cancel", CustomMinimumSize = V(150, 56) };
-            Font(cancel, 20);
-            cancel.Pressed += () => panel.QueueFree();
-            head.AddChild(cancel);
-
-            var hint = new Label { Text = "保留 {占位符:diff()} 与 [gold]…[/gold] 标记 / keep placeholders and tags" };
-            Font(hint, 14);
-            v.AddChild(hint);
-
-            var te = new TextEdit
-            {
-                Name = "textedit",
-                Text = initial,
-                WrapMode = TextEdit.LineWrappingMode.Boundary,
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            };
-            Font(te, 20);
-            v.AddChild(te);
-
-            var apply = new Button { Name = "textapply", Text = "应用 / Apply", CustomMinimumSize = V(0, 60) };
-            Font(apply, 22);
-            apply.Pressed += () =>
-            {
-                try { onApply(te.Text); } catch (Exception e) { ModEntry.Say("text apply failed: " + e.Message); }
-                panel.QueueFree();
-            };
-            v.AddChild(apply);
-        }
-        catch (Exception e) { ModEntry.Say("ShowTextEditor failed: " + e); }
     }
 
     static string MetaOf(object model)

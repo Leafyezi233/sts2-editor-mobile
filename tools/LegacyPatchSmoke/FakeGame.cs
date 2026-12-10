@@ -58,7 +58,8 @@ namespace MegaCrit.Sts2.Core.Models
     {
         public string Id { get; init; } = "";
         public string Title { get; init; } = "";
-        public LocString Description => new("fixture", Id);
+        public string? SharedDescriptionKey { get; init; }
+        public LocString Description => new("fixture", SharedDescriptionKey ?? Id);
         public virtual DynamicVarSet DynamicVars => StoredVars;
         protected readonly DynamicVarSet StoredVars = new();
         public DynamicVar Var(string name) => StoredVars[name];
@@ -79,6 +80,10 @@ namespace MegaCrit.Sts2.Core.Models
     }
     public class RelicModel : AbstractModel { }
     public class PotionModel : AbstractModel { }
+    public sealed class TransientPotion : PotionModel
+    {
+        public override DynamicVarSet DynamicVars => new() { ["Value"] = new DynamicVar { Name = "Value", BaseValue = 5 } };
+    }
     public class EventModel : AbstractModel { }
     public sealed class TransientEvent : EventModel
     {
