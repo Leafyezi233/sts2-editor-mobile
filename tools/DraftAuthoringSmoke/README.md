@@ -18,7 +18,8 @@ symlink check runs only off Windows. This is not an actual game or Android test.
 
 Under the existing content editor folder, new drafts are stored as a single
 `drafts/p-<package-id>/draft.json` with a prior complete revision next to it
-(`draft.json.bak`). The leading `p-` is storage-only. Migration does not modify
+(`draft.json.bak`). Unchanged saves and exports preserve the last distinct
+backup. The leading `p-` is storage-only. Migration does not modify
 or remove the old root `draft.json`. Recovery does not overwrite a valid current
 revision and keeps a corrupt current file as `draft.corrupt-*.json`.
 ZIP staging and draft staging use unique temporary files on the same filesystem.

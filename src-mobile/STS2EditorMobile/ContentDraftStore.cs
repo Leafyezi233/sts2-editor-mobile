@@ -155,7 +155,9 @@ internal sealed class ContentDraftStore
                 zipTemp = Stage(zipPath, zip);
             }
 
-            WriteDraft(path, bytes, current);
+            // Preserve the previous distinct revision. An unchanged save/export
+            // (including retry after publication failure) must not replace it.
+            if (!Same(current, bytes)) WriteDraft(path, bytes, current);
             session.Accept(snapshot, bytes);
             if (zipPath != null)
             {

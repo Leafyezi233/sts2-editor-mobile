@@ -75,6 +75,13 @@ try
     var updated = a2.Snapshot();
     updated.Name = "甲更新";
     a2.Save(updated);
+    var previousA = File.ReadAllBytes(PathFor(a0.PackageId) + ".bak");
+    Check(JsonSerializer.Deserialize<ContentPackage>(previousA)!.Name == "甲", "backup contains distinct prior revision");
+    a2.Save(updated);
+    var noChangeZip = a2.SaveAndExport(a2.Snapshot(), Zip);
+    Check(File.Exists(noChangeZip) && File.ReadAllBytes(PathFor(a0.PackageId) + ".bak").SequenceEqual(previousA),
+        "unchanged saves/exports leave distinct backup intact");
+    File.Delete(noChangeZip);
     Reject<InvalidOperationException>(() => stale.Save(stale.Snapshot()));
     Check(store.Open(a0.PackageId).Snapshot().Name == "甲更新", "stale writer did not overwrite");
     Reject<InvalidOperationException>(() => store.RecoverBackup(a0.PackageId));
@@ -187,6 +194,9 @@ try
         Directory.GetFiles(root, "*.zip").Length == 1 &&
         !Directory.EnumerateFiles(root, "*.tmp", SearchOption.AllDirectories).Any(),
         "publication failure leaves saved state and removes staged ZIP");
+    var lastDistinct = File.ReadAllBytes(backupPath);
+    Check(JsonSerializer.Deserialize<ContentPackage>(lastDistinct)!.Events.Count == 1,
+        "failed publication preserved distinct previous draft");
     failPublication = false;
     var retried = postCommit.SaveAndExport(postCommit.Snapshot(), Zip);
     using (var archive = ZipFile.OpenRead(retried))
@@ -196,7 +206,8 @@ try
         Check(exported.Events.Count == 2 && exported.Events.Count(e => e.EventId == "unique_added_event") == 1,
             "retry from committed snapshot exports new event once");
     }
-    Check(Directory.GetFiles(root, "*.zip").Length == 2, "retry alone publishes another ZIP");
+    Check(Directory.GetFiles(root, "*.zip").Length == 2 && File.ReadAllBytes(backupPath).SequenceEqual(lastDistinct),
+        "retry alone publishes another ZIP without overwriting the last distinct backup");
 
     // Simulate the on-disk lock held by a different writer.
     using (new FileStream(Path.Combine(root, ".draft-writer.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
