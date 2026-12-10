@@ -198,9 +198,9 @@ public static class EditorUi
         var tabBar = new HBoxContainer();
         tabBar.AddThemeConstantOverride("separation", S(8));
         root.AddChild(tabBar);
-        var contentButton = new Button { Text = "新卡 / 独立 MOD", CustomMinimumSize = V(220, 56) };
+        var contentButton = new Button { Name = "content_projects", Text = "我的内容包 · 编辑事件 / 角色 / 遗物 / 卡牌", CustomMinimumSize = V(220, 56) };
         Font(contentButton, 20);
-        contentButton.Pressed += () => ContentEditorUi.Open(layer);
+        contentButton.Pressed += () => ContentAuthoringUi.Open(layer);
         root.AddChild(contentButton);
 
         var tabButtons = new List<Button>();

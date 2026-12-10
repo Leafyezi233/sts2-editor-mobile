@@ -9,15 +9,19 @@ using Sts2ContentExport;
 
 namespace STS2EditorMobile;
 
-// Work on a private copy: closing the panel cannot mutate the caller's draft.
-public static class AdditionalContentUi
+// All editors in a project share one optimistic, disk-backed session.
+internal static class AdditionalContentUi
 {
-    public static void Open(Node parent, ContentPackage source, Action<ContentPackage> accept)
+    internal static void Open(Node parent, ContentDraftSession session, Action closed)
     {
-        var package = JsonSerializer.Deserialize<ContentPackage>(JsonSerializer.Serialize(source));
-        var layer = new CanvasLayer { Layer=140 }; parent.AddChild(layer);
-        var bg = new ColorRect { Color=new Color(.05f,.05f,.08f,1) }; bg.SetAnchorsPreset(Control.LayoutPreset.FullRect); layer.AddChild(bg);
-        var root = ContentUiLayout.CreateBody(layer, "角色 / 遗物 / 事件", () => layer.QueueFree());
+        var package=session.Snapshot();
+        var layer=ContentAuthoringUi.Screen(parent,140);
+        var status=ContentAuthoringUi.Notice();
+        Func<ContentPackage> currentForm=null;
+        string baseline=null;
+        bool isNewForm=false;
+        Action close=()=>{};
+        var root=ContentUiLayout.CreateBody(layer,"内容包 · 事件 / 角色 / 遗物 / 卡牌",()=>close(),status);
         void Label(VBoxContainer box,string text) => box.AddChild(new Label { Text=text,AutowrapMode=TextServer.AutowrapMode.WordSmart });
         Button Button(VBoxContainer box,string text,Action action)
         {
@@ -45,16 +49,69 @@ public static class AdditionalContentUi
             "block" => "获得格挡", "draw" => "抽牌", "energy" => "获得能量", "strength" => "获得力量", "heal" => "恢复生命", "gold" => "获得金币", "pay_gold" => "支付金币", "lose_hp" => "失去生命", "grant_card" => "获得本包卡牌", "grant_relic" => "获得本包遗物", _ => value };
         TextEdit Narrative(VBoxContainer box,string caption,string value) { Label(box,caption);return ContentUiLayout.Narrative(box,value); }
         void Clear(VBoxContainer box) { foreach(var node in box.GetChildren()){box.RemoveChild(node);node.QueueFree();} }
-        var status=new Label { AutowrapMode=TextServer.AutowrapMode.WordSmart };root.AddChild(status);
         void Guard(Action action){try{action();}catch(Exception e){status.Text="失败："+e.Message;}}
-        Label(root,"内容包管理 · 表单修改需先保存当前角色/遗物/事件。关闭不自动保存。当前使用游戏内置占位图，不包含自定义图片导入。规则按顺序执行；事件页面禁止回环且每页须有免费选项。");
-        var packageId=Text(root,"包 ID（导出后不可随意更改）",package.PackageId);
+        Label(root,"这里编辑你自己的内容包，不会改写原版事件或角色。保存后可继续编辑；导出同一份内容才会生成独立 MOD。");
+        Label(root,"包 ID（固定，改包名不影响存档身份）："+package.PackageId);
         var packageName=Text(root,"包名",package.Name);
         var summary=new Label { AutowrapMode=TextServer.AutowrapMode.WordSmart };root.AddChild(summary);
-        var characterList=ContentUiLayout.Section(root,"已保存角色");
-        var relicList=ContentUiLayout.Section(root,"已保存遗物");
-        var eventList=ContentUiLayout.Section(root,"已保存事件");
-        var editor=new VBoxContainer();root.AddChild(editor);
+        var eventList=ContentUiLayout.Section(root,"事件");
+        var characterList=ContentUiLayout.Section(root,"角色");
+        var relicList=ContentUiLayout.Section(root,"遗物");
+        var cardList=ContentUiLayout.Section(root,"卡牌");
+        var editor=new VBoxContainer {Name="content_item_editor"};root.AddChild(editor);
+        ContentPackage Candidate()
+        {
+            var result=session.Snapshot(); result.Name=packageName.Text;
+            return result;
+        }
+        ContentPackage Read() => currentForm==null ? Candidate() : currentForm();
+        bool ItemDirty()
+        {
+            if(currentForm==null)return false;
+            try {
+                var now=currentForm(); now.Name=""; // Name is owned by the hub, not discarded by switching tabs.
+                return isNewForm || ContentAgent.Fingerprint(now)!=baseline;
+            } catch {return true;}
+        }
+        void Reset()
+        {
+            currentForm=null;baseline=null;isNewForm=false;Clear(editor);
+        }
+        void ChangeItem(Action action)
+        {
+            if(ItemDirty())ContentAuthoringUi.Confirm(layer,"当前表单尚未保存。返回继续编辑，或舍弃该表单并切换。","舍弃表单并切换",()=>Guard(()=>{Reset();action();}));
+            else Guard(()=>{Reset();action();});
+        }
+        close=()=>{
+            void Leave(){layer.QueueFree();closed();}
+            if(ItemDirty()||packageName.Text!=package.Name)
+                ContentAuthoringUi.Confirm(layer,"离开会舍弃未保存的表单或包名。已保存草稿不会删除。","舍弃未保存修改并返回",Leave);
+            else Leave();
+        };
+        void Commit(bool export)
+        {
+            var candidate=Read();
+            string result;
+            if(export)result=ContentAuthoringUi.ExportNotice(session.SaveAndExport(candidate,ContentAuthoringUi.BuildZip));
+            else {session.Save(candidate);result="已保存至草稿。可从「我的内容包」重开。";}
+            package=session.Snapshot();packageName.Text=package.Name;Reset();Refresh();status.Text=result;
+        }
+        void Form(string kind, bool fresh, Func<ContentPackage> capture)
+        {
+            currentForm=capture;isNewForm=fresh;
+            var initial=capture();initial.Name="";baseline=ContentAgent.Fingerprint(initial);
+            Button(editor,"保存此"+kind+"到草稿",()=>Guard(()=>Commit(false)));
+            Button(editor,"保存当前表单并导出独立 MOD",()=>Guard(()=>Commit(true)));
+            Button(editor,"返回内容列表",()=>ChangeItem(()=>{}));
+            // Scroll the actual first field into view, after the new layout is measured.
+            ContentUiLayout.Reveal(editor);
+        }
+        void Cards(int index)=>ChangeItem(()=>{
+            var before=packageName.Text;
+            ContentEditorUi.Open(layer,session,index,before,saved=>{
+                package=session.Snapshot();packageName.Text=saved?package.Name:before;Refresh();
+            });
+        });
         // Action rows are vertical to remain usable on narrow touch screens.
         Func<List<ContentAction>> Actions(VBoxContainer box,List<ContentAction> initial,string[] kinds)
         {
@@ -66,14 +123,13 @@ public static class AdditionalContentUi
                 var kind=Choice(row,"效果",action.Kind,kinds);
                 var amount=Number(row,"数值（内容奖励固定为 1）",action.Amount,1,999);
                 var reference=Text(row,"奖励内容 ID（仅 grant_card / grant_relic 填写，同包）",action.Content?.ContentId ?? "");
-                Func<ContentAction> read=()=>new ContentAction { Kind=kinds[kind.Selected],Amount=(int)amount.Value,Content=kinds[kind.Selected] is "grant_card" or "grant_relic" ? new ContentReference { PackageId=packageId.Text,Kind=kinds[kind.Selected]=="grant_card"?"card":"relic",ContentId=reference.Text } : null };
+                Func<ContentAction> read=()=>new ContentAction { Kind=kinds[kind.Selected],Amount=(int)amount.Value,Content=kinds[kind.Selected] is "grant_card" or "grant_relic" ? new ContentReference { PackageId=package.PackageId,Kind=kinds[kind.Selected]=="grant_card"?"card":"relic",ContentId=reference.Text } : null };
                 rows.Add(read);Button(row,"删除效果",()=>{rows.Remove(read);row.GetParent().QueueFree();});
             }
             foreach(var a in initial)Add(a);
             Button(box,"添加效果（按添加顺序执行）",()=>{if(rows.Count<32)Add(new ContentAction { Kind=kinds[0] });});
             return ()=>rows.Select(r=>r()).ToList();
         }
-        ContentPackage Candidate() => new ContentPackage { SchemaVersion=3,PackageId=packageId.Text,Name=packageName.Text,Cards=package.Cards.ToList(),Relics=package.Relics.ToList(),Events=package.Events.ToList(),Characters=package.Characters.ToList() };
         void EditCharacter(int index)
         {
             Clear(editor);
@@ -106,17 +162,17 @@ public static class AdditionalContentUi
             }
             foreach(var r in package.Relics.OrderBy(r=>RelicOrder(r.RelicId)))
                 relics.Add((r.RelicId,Check(editor,"初始遗物："+r.Title+" ["+r.RelicId+"]",original.StartingRelics.Contains(r.RelicId))));
-            Button(editor,"保存此角色到包",()=>Guard(()=>{
+            Form("角色",index<0,()=>{
                 var candidate=Candidate();var character=new CharacterDefinition { CharacterId=index<0?id.Text:original.CharacterId,Title=title.Text,Description=description.Text,BaseCharacter=bases[template.Selected],StartingHp=(int)hp.Value,StartingGold=(int)gold.Value,UseBaseStartingDeck=baseDeck.ButtonPressed,UseBaseStartingRelics=baseRelics.ButtonPressed,
                     StartingDeck=cards.Where(x=>x.Count.Value>0).Select(x=>new StartingCardDefinition { CardId=x.Id,Count=(int)x.Count.Value }).ToList(),StartingRelics=relics.Where(x=>x.Check.ButtonPressed).Select(x=>x.Id).ToList() };
                 if(index<0)candidate.Characters.Add(character);else candidate.Characters[index]=character;
-                candidate.Validate();package=candidate;Refresh();Clear(editor);status.Text="角色已保存到内存；应用到主面板后可在卡牌所属角色中选择。";
-            }));
+                return candidate;
+            });
         }
         void EditRelic(int index)
         {
             Clear(editor);var original=index<0?new RelicDefinition { RelicId="relic_"+Guid.NewGuid().ToString("N")[..8],Title="新遗物" }:package.Relics[index];
-            var id=Text(editor,"遗物 ID",original.RelicId);var title=Text(editor,"名称",original.Title);
+            var id=Text(editor,"遗物 ID（首次保存后固定）",original.RelicId);id.Editable=index<0;var title=Text(editor,"名称",original.Title);
             var desc=Narrative(editor,"描述（请与规则保持一致）",original.Description);var flavor=Narrative(editor,"风味文字",original.Flavor);
             string[] rarities={"Common","Uncommon","Rare"};var rarity=Choice(editor,"稀有度",original.Rarity,rarities);
             var shops=Check(editor,"可在商店出现",original.AllowInShops);
@@ -134,10 +190,10 @@ public static class AdditionalContentUi
             }
             foreach(var r in original.Rules)Rule(r);
             Button(editor,"添加规则",()=>{if(rules.Count<16)Rule(new RelicRuleDefinition());});
-            Button(editor,"保存此遗物到包",()=>Guard(()=>{
-                var candidate=Candidate();var relic=new RelicDefinition { RelicId=id.Text,Title=title.Text,Description=desc.Text,Flavor=flavor.Text,Rarity=rarities[rarity.Selected],AllowInShops=shops.ButtonPressed,Rules=rules.Select(r=>r()).ToList() };
-                if(index<0)candidate.Relics.Add(relic);else candidate.Relics[index]=relic;candidate.Validate();package=candidate;Refresh();Clear(editor);status.Text="遗物已保存到内存。";
-            }));
+            Form("遗物",index<0,()=>{
+                var candidate=Candidate();var relic=new RelicDefinition { RelicId=index<0?id.Text:original.RelicId,Title=title.Text,Description=desc.Text,Flavor=flavor.Text,Rarity=rarities[rarity.Selected],AllowInShops=shops.ButtonPressed,Rules=rules.Select(r=>r()).ToList() };
+                if(index<0)candidate.Relics.Add(relic);else candidate.Relics[index]=relic;return candidate;
+            });
         }
         void EditEvent(int index)
         {
@@ -174,33 +230,27 @@ public static class AdditionalContentUi
             }
             foreach(var p in original.Pages)Page(p);
             Button(editor,"添加页面",()=>{if(pages.Count<32)Page(new EventPageDefinition { PageId="page_"+Guid.NewGuid().ToString("N")[..6] });});
-            Button(editor,"保存此事件到包",()=>Guard(()=>{
+            Form("事件",index<0,()=>{
                 var candidate=Candidate();var ev=new EventDefinition { EventId=index<0?id.Text:original.EventId,Title=title.Text,InitialPageId=start.Text,Acts=Enumerable.Range(1,3).Where(a=>acts[a-1].ButtonPressed).ToList(),Pages=pages.Select(p=>p()).ToList() };
-                if(index<0)candidate.Events.Add(ev);else candidate.Events[index]=ev;candidate.Validate();package=candidate;Refresh();Clear(editor);status.Text="事件已保存到内存。";
-            }));
+                if(index<0)candidate.Events.Add(ev);else candidate.Events[index]=ev;return candidate;
+            });
         }
         void Refresh()
         {
-            summary.Text="已保存内容：卡 "+package.Cards.Count+" / 遗物 "+package.Relics.Count+" / 事件 "+package.Events.Count+" / 角色 "+package.Characters.Count;
-            Clear(characterList);Clear(relicList);Clear(eventList);
-            Label(characterList,"角色 · 点击编辑");Label(relicList,"遗物 · 点击编辑");Label(eventList,"事件 · 点击编辑");
-            for(int i=0;i<package.Characters.Count;i++){int n=i;Button(characterList,"编辑角色："+package.Characters[i].Title,()=>EditCharacter(n));}
-            for(int i=0;i<package.Relics.Count;i++){int n=i;Button(relicList,"编辑遗物："+package.Relics[i].RelicId,()=>EditRelic(n));}
-            for(int i=0;i<package.Events.Count;i++){int n=i;Button(eventList,"编辑事件："+package.Events[i].EventId,()=>EditEvent(n));}
+            summary.Text=$"已存：{package.Events.Count} 事件 · {package.Characters.Count} 角色 · {package.Relics.Count} 遗物 · {package.Cards.Count} 卡牌";
+            Clear(characterList);Clear(relicList);Clear(eventList);Clear(cardList);
+            Button(eventList,"新建双路线事件",()=>ChangeItem(()=>EditEvent(-1))).Name="new_event";
+            for(int i=0;i<package.Events.Count;i++){int n=i;var e=package.Events[n];Button(eventList,"编辑："+e.Title+" ["+e.EventId+"]",()=>ChangeItem(()=>EditEvent(n)));}
+            Button(characterList,"新建角色（复用原版模板）",()=>ChangeItem(()=>EditCharacter(-1))).Name="new_character";
+            for(int i=0;i<package.Characters.Count;i++){int n=i;var c=package.Characters[n];Button(characterList,"编辑："+c.Title+" ["+c.CharacterId+"]",()=>ChangeItem(()=>EditCharacter(n)));}
+            Button(relicList,"新建遗物",()=>ChangeItem(()=>EditRelic(-1)));
+            for(int i=0;i<package.Relics.Count;i++){int n=i;var r=package.Relics[n];Button(relicList,"编辑："+r.Title+" ["+r.RelicId+"]",()=>ChangeItem(()=>EditRelic(n)));}
+            Button(cardList,"新建卡牌",()=>Cards(-1));
+            for(int i=0;i<package.Cards.Count;i++){int n=i;var c=package.Cards[n];Button(cardList,"编辑："+c.Title+" ["+c.CardId+"]",()=>Cards(n));}
         }
-        Button(root,"新建角色（复用原版资源）",()=>EditCharacter(-1));
-        Button(root,"新建遗物",()=>EditRelic(-1));Button(root,"新建事件",()=>EditEvent(-1));
-        Button(root,"应用已保存内容到主面板",()=>Guard(()=>{var c=Candidate();c.Validate();package=c;accept(c);status.Text="已应用；未点击保存的表单不包含在内。";}));
-        string DirectoryPath()=>ProjectSettings.GlobalizePath("user://sts2-content-editor");
-        Button(root,"保存内容包草稿（不自动提交表单）",()=>Guard(()=>{
-            var c=Candidate();c.Validate();System.IO.Directory.CreateDirectory(DirectoryPath());var path=Path.Combine(DirectoryPath(),"draft.json");var temp=path+".tmp";
-            File.WriteAllText(temp,JsonSerializer.Serialize(c,new JsonSerializerOptions { WriteIndented=true }));File.Move(temp,path,true);package=c;accept(c);status.Text="已保存："+path;
-        }));
-        Button(root,"导出已保存内容为独立 MOD",()=>Guard(()=>{
-            var c=Candidate();c.Validate();using var stream=typeof(AdditionalContentUi).Assembly.GetManifestResourceStream("content-template.dll")??throw new InvalidDataException("Missing template");
-            using var data=new MemoryStream();stream.CopyTo(data);var bytes=PackageExporter.BuildModZip(c,data.ToArray());System.IO.Directory.CreateDirectory(DirectoryPath());
-            var path=Path.Combine(DirectoryPath(),c.PackageId+"_"+Guid.NewGuid().ToString("N")[..8]+".zip");File.WriteAllBytes(path,bytes);package=c;accept(c);status.Text="已导出："+path+"；需启用并重启游戏，编辑器不是运行依赖。";
-        }));
-        Button(root,"关闭（未提交表单丢失）",()=>layer.QueueFree());Refresh();
+        Button(root,"保存草稿（含当前表单）",()=>Guard(()=>Commit(false)));
+        Button(root,"保存并导出独立 MOD ZIP（含当前表单）",()=>Guard(()=>Commit(true)));
+        Button(root,"返回我的内容包",()=>close());
+        Refresh();
     }
 }

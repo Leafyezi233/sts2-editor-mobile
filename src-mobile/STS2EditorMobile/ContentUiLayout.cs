@@ -68,7 +68,18 @@ internal static class ContentUiLayout
         return text;
     }
 
-    internal static VBoxContainer CreateBody(CanvasLayer layer, string title, Action close)
+    internal static void Reveal(Control target)
+    {
+        // EnsureControlVisible on a huge VBox would scroll its bottom into view.
+        var first=target.GetChildCount()>0?target.GetChild(0) as Control:target;
+        for(Node n=target.GetParent();n!=null;n=n.GetParent())
+            if(n is ScrollContainer scroll && first!=null) {
+                Callable.From(()=>{ if(GodotObject.IsInstanceValid(first) && first.IsInsideTree()) scroll.EnsureControlVisible(first); }).CallDeferred();
+                break;
+            }
+    }
+
+    internal static VBoxContainer CreateBody(CanvasLayer layer, string title, Action close, Label notice=null)
     {
         var theme = new Theme { DefaultFontSize = Pixels(24) };
         foreach (var type in new[] { "Label", "Button", "OptionButton", "CheckButton", "LineEdit", "TextEdit", "PopupMenu" })
@@ -101,6 +112,7 @@ internal static class ContentUiLayout
         back.SizeFlagsHorizontal = Control.SizeFlags.Fill;
         back.CustomMinimumSize = new Vector2(Pixels(180), Pixels(68));
         header.AddChild(back);
+        if(notice != null) layout.AddChild(notice); // Keep validation and save results visible while the form scrolls.
         var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill, FollowFocus = true };
         layout.AddChild(scroll);
