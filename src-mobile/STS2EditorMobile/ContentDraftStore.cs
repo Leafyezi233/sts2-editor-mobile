@@ -7,16 +7,28 @@ namespace STS2EditorMobile;
 
 internal sealed record DraftRow(string Id, string Name, string? Error, bool HasBackup);
 
+// The session and disk already contain the candidate. UI should refresh from
+// Snapshot() rather than keeping/re-applying the unsaved form action.
+internal sealed class DraftSavedExportException : IOException
+{
+    internal DraftSavedExportException(Exception cause) : base("草稿已保存，但 ZIP 发布失败：" + cause.Message, cause) { }
+}
+
 internal sealed class ContentDraftStore
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private readonly string root;
     private readonly string drafts;
+    private readonly Action<string, string> publishStaged;
 
-    internal ContentDraftStore(string root)
+    internal ContentDraftStore(string root) : this(root, File.Move) { }
+
+    // Isolates the final ZIP rename for deterministic failure testing.
+    internal ContentDraftStore(string root, Action<string, string> publishStaged)
     {
         this.root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         drafts = Path.Combine(this.root, "drafts");
+        this.publishStaged = publishStaged ?? throw new ArgumentNullException(nameof(publishStaged));
     }
 
     internal ContentDraftSession New()
@@ -147,10 +159,10 @@ internal sealed class ContentDraftStore
             session.Accept(snapshot, bytes);
             if (zipPath != null)
             {
-                try { File.Move(zipTemp!, zipPath); }
+                try { publishStaged(zipTemp!, zipPath); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    throw new IOException("草稿已保存，但 ZIP 发布失败：" + ex.Message, ex);
+                    throw new DraftSavedExportException(ex);
                 }
             }
             return zipPath;

@@ -160,6 +160,44 @@ try
     eventOnly.Save(badExport);
     Check(store.Open("aux").Snapshot().Name == "未发布", "same session can retry a failed write");
 
+    // Fail the final publication after the draft is committed. The UI can
+    // refresh from the updated session, then retry without applying Add twice.
+    var failPublication = true;
+    var publicationStore = new ContentDraftStore(root, (staged, target) =>
+    {
+        if (failPublication)
+        {
+            // Force the actual no-overwrite rename to fail. The sentinel is
+            // not a ZIP created by the store and must not be replaced.
+            Directory.CreateDirectory(target);
+            try { File.Move(staged, target); }
+            finally { Directory.Delete(target); }
+        }
+        else File.Move(staged, target);
+    });
+    var postCommit = publicationStore.Open("aux");
+    var newEvent = postCommit.Snapshot();
+    newEvent.Events.Add(new EventDefinition
+    {
+        EventId = "unique_added_event", Title = "新事件", Pages = new() { new() { Text = "结束。", IsEnd = true } },
+    });
+    var publicationError = Reject<DraftSavedExportException>(() => postCommit.SaveAndExport(newEvent, Zip));
+    Check(publicationError.InnerException is IOException or UnauthorizedAccessException, "rename failure preserves cause");
+    Check(store.Open("aux").Snapshot().Events.Count == 2 && postCommit.Snapshot().Events.Count == 2 &&
+        Directory.GetFiles(root, "*.zip").Length == 1 &&
+        !Directory.EnumerateFiles(root, "*.tmp", SearchOption.AllDirectories).Any(),
+        "publication failure leaves saved state and removes staged ZIP");
+    failPublication = false;
+    var retried = postCommit.SaveAndExport(postCommit.Snapshot(), Zip);
+    using (var archive = ZipFile.OpenRead(retried))
+    using (var entry = archive.GetEntry("content.json")!.Open())
+    {
+        var exported = JsonSerializer.Deserialize<ContentPackage>(entry)!;
+        Check(exported.Events.Count == 2 && exported.Events.Count(e => e.EventId == "unique_added_event") == 1,
+            "retry from committed snapshot exports new event once");
+    }
+    Check(Directory.GetFiles(root, "*.zip").Length == 2, "retry alone publishes another ZIP");
+
     // Simulate the on-disk lock held by a different writer.
     using (new FileStream(Path.Combine(root, ".draft-writer.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         Reject<IOException>(() => eventOnly.Save(badExport));

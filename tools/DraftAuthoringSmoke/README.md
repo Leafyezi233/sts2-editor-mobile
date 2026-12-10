@@ -12,7 +12,8 @@ local ZIP builder. It covers Chinese and empty draft defaults, stable IDs,
 same-local-ID isolation, nested snapshot copies, stale writes, lock contention,
 v1/v2 migration including Windows reserved names, independent corruption
 listing, explicit recovery, event-only and character-only packages, ZIP
-snapshot consistency, and failures in ZIP building and draft replacement. The
+snapshot consistency, and failures in ZIP building, draft replacement, and
+final ZIP rename (including a retry from the committed snapshot). The
 symlink check runs only off Windows. This is not an actual game or Android test.
 
 Under the existing content editor folder, new drafts are stored as a single
