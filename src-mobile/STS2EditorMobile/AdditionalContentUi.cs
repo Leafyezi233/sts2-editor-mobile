@@ -238,18 +238,32 @@ internal static class AdditionalContentUi
                 if(index<0)candidate.Events.Add(ev);else candidate.Events[index]=ev;return candidate;
             });
         }
+        void ItemButton(VBoxContainer list,string kind,string title,string id,Action open)
+        {
+            var text=new System.Globalization.StringInfo(title);
+            string displayTitle=text.LengthInTextElements<=18?title:text.SubstringByTextElements(0,8)+"…";
+            string shortId=id.Length<=12?id:id[..4]+"…"+id[^5..];
+            var row=Button(list,"编辑："+displayTitle+" ["+shortId+"]",open);
+            row.Name="edit_"+kind+"_"+id;
+            row.TooltipText=title+" ["+id+"]";
+            // No legal title or ID may consume a whole phone viewport. The editor
+            // itself always shows the full, unmodified identity and editable title.
+            row.AutowrapMode=TextServer.AutowrapMode.Off;
+            row.ClipText=true;
+            row.TextOverrunBehavior=TextServer.OverrunBehavior.TrimEllipsis;
+        }
         void Refresh()
         {
             summary.Text=$"已存：{package.Events.Count} 事件 · {package.Characters.Count} 角色 · {package.Relics.Count} 遗物 · {package.Cards.Count} 卡牌";
             Clear(characterList);Clear(relicList);Clear(eventList);Clear(cardList);
             Button(eventList,"新建双路线事件",()=>ChangeItem(()=>EditEvent(-1))).Name="new_event";
-            for(int i=0;i<package.Events.Count;i++){int n=i;var e=package.Events[n];Button(eventList,"编辑："+e.Title+" ["+e.EventId+"]",()=>ChangeItem(()=>EditEvent(n)));}
+            for(int i=0;i<package.Events.Count;i++){int n=i;var e=package.Events[n];ItemButton(eventList,"event",e.Title,e.EventId,()=>ChangeItem(()=>EditEvent(n)));}
             Button(characterList,"新建角色（复用原版模板）",()=>ChangeItem(()=>EditCharacter(-1))).Name="new_character";
-            for(int i=0;i<package.Characters.Count;i++){int n=i;var c=package.Characters[n];Button(characterList,"编辑："+c.Title+" ["+c.CharacterId+"]",()=>ChangeItem(()=>EditCharacter(n)));}
+            for(int i=0;i<package.Characters.Count;i++){int n=i;var c=package.Characters[n];ItemButton(characterList,"character",c.Title,c.CharacterId,()=>ChangeItem(()=>EditCharacter(n)));}
             Button(relicList,"新建遗物",()=>ChangeItem(()=>EditRelic(-1)));
-            for(int i=0;i<package.Relics.Count;i++){int n=i;var r=package.Relics[n];Button(relicList,"编辑："+r.Title+" ["+r.RelicId+"]",()=>ChangeItem(()=>EditRelic(n)));}
+            for(int i=0;i<package.Relics.Count;i++){int n=i;var r=package.Relics[n];ItemButton(relicList,"relic",r.Title,r.RelicId,()=>ChangeItem(()=>EditRelic(n)));}
             Button(cardList,"新建卡牌",()=>Cards(-1));
-            for(int i=0;i<package.Cards.Count;i++){int n=i;var c=package.Cards[n];Button(cardList,"编辑："+c.Title+" ["+c.CardId+"]",()=>Cards(n));}
+            for(int i=0;i<package.Cards.Count;i++){int n=i;var c=package.Cards[n];ItemButton(cardList,"card",c.Title,c.CardId,()=>Cards(n));}
         }
         Button(root,"保存草稿（含当前表单）",()=>Guard(()=>Commit(false)));
         Button(root,"保存并导出独立 MOD ZIP（含当前表单）",()=>Guard(()=>Commit(true)));
