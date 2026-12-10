@@ -271,7 +271,12 @@ public partial class Smoke : Node
         Check(Narrative("正文", 0).Text == "Smoke test introduction", "Event narrative not restored");
         Field("名称").Text = EditedEvent;
         await Press("保存此事件到草稿");
-        await Press("编辑：" + FirstCharacter + " [" + CharacterId + "]");
+        var characterEditor = Buttons().SingleOrDefault(b => b.Name == "edit_character_" + CharacterId)
+            ?? Buttons().Single(b => b.Text == "编辑：" + FirstCharacter + " [" + CharacterId + "]");
+        if (characterEditor.Name == "edit_character_" + CharacterId)
+            Check(characterEditor.TooltipText.Contains(FirstCharacter + " [" + CharacterId + "]"),
+                "Compact character listing lost the full name or ID tooltip");
+        await Press(characterEditor);
         var characterId = Field("角色 ID（首次保存后锁定）");
         Check(!characterId.Editable && characterId.Text == CharacterId, "Character ID not restored and locked");
         Check(Narrative("角色介绍").Text == "First character description", "Character narrative not restored");
