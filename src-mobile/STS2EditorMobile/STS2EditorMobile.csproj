@@ -12,6 +12,12 @@
     <DataDir>$(GameDir)\data_sts2_windows_x86_64</DataDir>
     <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'B0Diagnostic'">
+    <DefineConstants>$(DefineConstants);STS2_B0_DIAGNOSTIC</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Configuration)' != 'B0Diagnostic'">
+    <Compile Remove="B0.cs;B0Patches.cs;B0TestCard.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="sts2">
       <HintPath>$(DataDir)\sts2.dll</HintPath>

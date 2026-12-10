@@ -5,10 +5,14 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
+#if STS2_B0_DIAGNOSTIC
 using MegaCrit.Sts2.Core.Combat;
+#endif
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+#if STS2_B0_DIAGNOSTIC
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Multiplayer.Serialization;
+#endif
 
 namespace STS2EditorMobile;
 
@@ -25,6 +29,7 @@ public static class ModEntry
             harmony.PatchAll(typeof(ModEntry).Assembly);
             Say("mod loaded, harmony patched OK");
 
+#if STS2_B0_DIAGNOSTIC
             // Combat entry is a plain C# event (not a patchable method), so subscribe instead of patching.
             try
             {
@@ -34,6 +39,7 @@ public static class ModEntry
                 Say("DEVICE subscribed RunManager.RunStarted");
             }
             catch (Exception he) { Say("DEVICE subscribe failed: " + he.Message); }
+#endif
         }
         catch (Exception e)
         {
@@ -103,8 +109,10 @@ public static class PatchModelDbInit
         Probe.Report("after-init");
         try { Patches.Apply(Patches.Load()); }
         catch (Exception e) { ModEntry.Say("patch stage failed: " + e.Message); }
+#if STS2_B0_DIAGNOSTIC
         try { B0.Register(); }
         catch (Exception e) { ModEntry.Say("B0 register stage failed: " + e.Message); }
+#endif
     }
 }
 
@@ -119,6 +127,7 @@ public static class PatchMainMenuReady
     }
 }
 
+#if STS2_B0_DIAGNOSTIC
 [HarmonyPatch(typeof(ModelIdSerializationCache), nameof(ModelIdSerializationCache.Init))]
 public static class PatchModelIdCacheInit
 {
@@ -130,6 +139,7 @@ public static class PatchModelIdCacheInit
         catch (Exception e) { ModEntry.Say("B0 register after cache init failed: " + e.Message); }
     }
 }
+#endif
 
 [HarmonyPatch(typeof(ModelDb), nameof(ModelDb.Preload))]
 public static class PatchModelDbPreload

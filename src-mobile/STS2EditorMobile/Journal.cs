@@ -3,13 +3,14 @@ using System.Linq;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
-using System.Threading.Tasks;
 using Godot;
 using MegaCrit.Sts2.Core.Models;
+#if STS2_B0_DIAGNOSTIC
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
+#endif
 
 namespace STS2EditorMobile;
 
@@ -115,13 +116,8 @@ public static class Journal
     }
 }
 
-/// <summary>
-/// Turns the editor's data into something usable inside a live run. Instead of inventing a card
-/// (impossible without a model registry entry), the journal is carried by a real card: at combat
-/// start the first patched card's description gets rewritten to the voucher text (which contains the
-/// full journal JSON in HTTP-comment markers) and the card is handed back to the player, so the
-/// journal literally travels in the saved game and survives a reload.
-/// </summary>
+#if STS2_B0_DIAGNOSTIC
+/// <summary>Legacy combat diagnostics, excluded from normal editor builds.</summary>
 public static class JournalDevice
 {
     public const string Anchor = "STS2EM-VOUCHER";
@@ -176,3 +172,4 @@ public static class JournalDevice
         catch (Exception e) { ModEntry.Say("B0 MaybeInjectTestCard failed: " + e.GetType().Name + ": " + e.Message); }
     }
 }
+#endif

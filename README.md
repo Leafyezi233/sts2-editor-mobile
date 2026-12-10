@@ -1,8 +1,10 @@
 # STS2 Editor Mobile
 
 Mobile-friendly content editor for **Slay the Spire 2** (v0.111.x), shipped as an in-game mod:
-it adds an "编辑 / EDIT" button to the main menu and lets you edit / create cards, relics,
-potions, events and characters on a phone, then export a self-contained mod package.
+it adds an "编辑 / EDIT" button to the main menu. Edit existing cards, relics, potions and events,
+or create cards, relics, events and characters for export as a standalone mod package.
+Creating new potions is not supported. The UI is designed for touch, but the Android install
+and play workflow has not yet been validated end to end.
 
 Clean-room implementation. No game assets are redistributed; nothing here compiles C# on device.
 
@@ -31,9 +33,16 @@ under `<GameDir>\data_sts2_windows_x86_64\` and are never copied to the output.
 
 ## Install (desktop)
 
-Copy the built `STS2EditorMobile.dll` + `STS2EditorMobile.json` into `<GameDir>\mods\STS2EditorMobile\`,
-enable the mod in the launcher's mod list, then launch the game **through Steam** (`steam://rungameid/2868840`);
+Copy these four files from the Release output into `<GameDir>\mods\STS2EditorMobile\`:
+`STS2EditorMobile.dll`, `STS2EditorMobile.json`, `Mono.Cecil.dll` and `Mono.Cecil.LICENSE.txt`.
+Enable the mod in the launcher's mod list, then launch the game **through Steam** (`steam://rungameid/2868840`);
 starting the exe directly leaves Steamworks uninitialized and the game skips all mods.
+
+A mod **exported by** the editor has its own runtime and does not need the editor or Mono.Cecil
+installed. Export again to pick up runtime fixes; previously exported DLLs keep their original runtime.
+
+Production builds exclude the legacy B0 test card. For historical diagnostics only, see the
+[`B0Diagnostic` build and acceptance checklist](docs/card-acceptance.md). Do not use it on normal saves.
 
 ## Status
 
