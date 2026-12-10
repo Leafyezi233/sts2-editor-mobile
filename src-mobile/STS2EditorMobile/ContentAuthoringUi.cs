@@ -10,9 +10,31 @@ internal static class ContentAuthoringUi
     internal static Label Notice() => new() { AutowrapMode = TextServer.AutowrapMode.WordSmart };
     internal static CanvasLayer Screen(Node parent, int depth)
     {
+        var viewport=parent.GetViewport();
+        var previous=viewport?.GuiGetFocusOwner();
+        var leases=new List<(Control control, Control.FocusModeEnum mode)>();
+        // ColorRect catches touch only. While a form/dialog is on top, do not leave
+        // the outer menu's close buttons focusable by keyboard/controller.
+        void Suspend(Node node)
+        {
+            if(node is Viewport nested && nested!=viewport) return;
+            if(node is Control control && control.IsVisibleInTree() && control.FocusMode!=Control.FocusModeEnum.None) {
+                leases.Add((control,control.FocusMode));control.FocusMode=Control.FocusModeEnum.None;
+            }
+            foreach(var child in node.GetChildren()) Suspend(child);
+        }
+        if(viewport!=null)Suspend(viewport);
         var layer = new CanvasLayer { Layer = depth }; parent.AddChild(layer);
-        var bg = new ColorRect { Color = new Color(.055f,.06f,.09f,1), MouseFilter = Control.MouseFilterEnum.Stop };
-        layer.AddChild(bg); bg.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        var bg = new ColorRect { Color = new Color(.055f,.06f,.09f,1),
+            MouseFilter = Control.MouseFilterEnum.Stop, FocusMode=Control.FocusModeEnum.All };
+        layer.AddChild(bg); bg.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);bg.GrabFocus();
+        layer.TreeExiting+=()=>{
+            foreach(var (control,mode) in leases)
+                if(GodotObject.IsInstanceValid(control) && control.IsInsideTree() && !control.IsQueuedForDeletion() && control.FocusMode==Control.FocusModeEnum.None)
+                    control.FocusMode=mode;
+            if(previous!=null && GodotObject.IsInstanceValid(previous) && previous.IsVisibleInTree() && !previous.IsQueuedForDeletion())
+                previous.GrabFocus();
+        };
         return layer;
     }
 

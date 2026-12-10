@@ -92,8 +92,11 @@ internal static class AdditionalContentUi
         {
             var candidate=Read();
             string result;
-            if(export)result=ContentAuthoringUi.ExportNotice(session.SaveAndExport(candidate,ContentAuthoringUi.BuildZip));
-            else {session.Save(candidate);result="已保存至草稿。可从「我的内容包」重开。";}
+            try {
+                if(export)result=ContentAuthoringUi.ExportNotice(session.SaveAndExport(candidate,ContentAuthoringUi.BuildZip));
+                else {session.Save(candidate);result="已保存至草稿。可从「我的内容包」重开。";}
+            }
+            catch(DraftSavedExportException ex){result=ex.Message+" 可在内容列表重新导出，无需再次添加。";}
             package=session.Snapshot();packageName.Text=package.Name;Reset();Refresh();status.Text=result;
         }
         void Form(string kind, bool fresh, Func<ContentPackage> capture)

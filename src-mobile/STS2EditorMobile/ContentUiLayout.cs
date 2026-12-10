@@ -105,22 +105,21 @@ internal static class ContentUiLayout
         foreach (var side in new[] { "left", "right", "top", "bottom" })
             frame.AddThemeConstantOverride("margin_" + side, Pixels(24));
         var layout = new VBoxContainer(); frame.AddChild(layout);
-        var header = new HBoxContainer(); layout.AddChild(header);
-        header.AddChild(new Label { Text = title, AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        layout.AddChild(new Label { Text=title, AutowrapMode=TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal=Control.SizeFlags.ExpandFill });
+        // Give navigation its own row. Never require two fixed 180px targets plus the title.
+        var header=new HBoxContainer();layout.AddChild(header);
         var back = ActionButton("返回 / 关闭", close);
-        back.SizeFlagsHorizontal = Control.SizeFlags.Fill;
-        back.CustomMinimumSize = new Vector2(Pixels(180), Pixels(68));
+        back.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         header.AddChild(back);
         if(notice != null) layout.AddChild(notice); // Keep validation and save results visible while the form scrolls.
         var scroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill, FollowFocus = true };
         layout.AddChild(scroll);
         var actions = ActionButton("底部操作 ↓", () => scroll.ScrollVertical = int.MaxValue);
-        actions.SizeFlagsHorizontal = Control.SizeFlags.Fill;
-        actions.CustomMinimumSize = new Vector2(Pixels(180), Pixels(68));
+        actions.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         header.AddChild(actions);
-        header.MoveChild(actions, 1);
+
         var padding = new MarginContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         padding.AddThemeConstantOverride("margin_right", Pixels(12));
         padding.AddThemeConstantOverride("margin_bottom", Pixels(24));

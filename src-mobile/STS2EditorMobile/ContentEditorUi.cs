@@ -111,8 +111,11 @@ internal static class ContentEditorUi
         {
             var candidate=Capture();
             string result;
-            if(export)result=ContentAuthoringUi.ExportNotice(session.SaveAndExport(candidate,ContentAuthoringUi.BuildZip));
-            else {session.Save(candidate);result="卡牌已经保存到作品草稿。";}
+            try {
+                if(export)result=ContentAuthoringUi.ExportNotice(session.SaveAndExport(candidate,ContentAuthoringUi.BuildZip));
+                else {session.Save(candidate);result="卡牌已经保存到作品草稿。";}
+            }
+            catch(DraftSavedExportException ex){result=ex.Message+" 可直接重试导出，无需重新添加此卡。";}
             package=session.Snapshot();wrote=true;Show(package.Cards.FindIndex(c=>c.CardId==cardId.Text));
             initialForm=ContentAgent.Fingerprint(Capture());status.Text=result;
         }
