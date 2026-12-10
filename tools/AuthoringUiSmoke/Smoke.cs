@@ -60,7 +60,16 @@ public partial class Smoke : Node
         broken.Text = "nonexistent";
         await Press("保存此事件到草稿");
         var error = Labels().Single(l => l.Text.StartsWith("失败：") && l.Text.Contains("nonexistent"));
-        Check(View.GetVisibleRect().Encloses(error.GetGlobalRect()), "Validation error outside viewport");
+        Check(View.GetVisibleRect().Encloses(error.GetGlobalRect()), "Validation summary outside viewport");
+        Check(error.MaxLinesVisible > 0, "Long validation message can grow without limit");
+        await Press("详情");
+        var details = Labels().Single(l => l.Text == error.Text);
+        Check(details.Text.Contains("start") && details.Text.Contains("buy_soup") &&
+              details.Text.Contains("nonexistent"), "Diagnostic lost the page, option or bad target");
+        Check(AncestorScroll(details) != null, "Long diagnostic is not scrollable");
+        await Press("返回编辑");
+        Check(Field("下一页 ID（结束时留空）", 0) == broken && broken.Text == "nonexistent",
+              "Closing details did not restore the existing invalid form");
         Check(Store.List().Count == 0, "Invalid event unexpectedly changed disk");
         broken.Text = "rest";
         Narrative("正文", 0).Text = "Smoke test introduction";
@@ -136,7 +145,11 @@ public partial class Smoke : Node
               a.Events.Single().Title == EditedEvent && a.Characters.Single().CharacterId == CharacterId &&
               a.Characters.Single().Title == EditedCharacter, "Edit appended, re-keyed or dropped content");
         CheckRoutes(a.Events.Single());
-        using var zip = ZipFile.OpenRead(Directory.GetFiles(DraftRoot, "*.zip").Single());
+        string zipPath = Directory.GetFiles(DraftRoot, "*.zip").Single();
+        await Press("详情");
+        Check(Labels().Any(l => l.Text.Contains(zipPath)), "Export details lost the exact ZIP location");
+        await Press("返回编辑");
+        using var zip = ZipFile.OpenRead(zipPath);
         var modId = "Sts2Content_" + a.PackageId;
         var prefix = modId + "/";
         Check(zip.GetEntry(prefix + modId + ".dll")?.Length > 0 &&
@@ -205,12 +218,17 @@ public partial class Smoke : Node
         Check(input.Text == text, "Viewport keyboard events did not reach the event title field");
     }
 
+    private static ScrollContainer AncestorScroll(Control control)
+    {
+        for (Node n = control.GetParent(); n != null; n = n.GetParent())
+            if (n is ScrollContainer scroll) return scroll;
+        return null;
+    }
+
     private async Task Press(string text)
     {
         var b = Buttons().Single(x => x.Text == text);
-        ScrollContainer scroll = null;
-        for (Node n = b.GetParent(); n != null; n = n.GetParent())
-            if (n is ScrollContainer s) { scroll = s; break; }
+        var scroll = AncestorScroll(b);
         if (scroll != null) scroll.EnsureControlVisible(b);
         await Settle();
         var rect = b.GetGlobalRect();
