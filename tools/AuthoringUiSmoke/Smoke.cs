@@ -10,10 +10,12 @@ public partial class Smoke : Node
     private const string A = "Smoke package A", B = "Smoke package B";
     private const string EventId = "station", CharacterId = "keeper";
     private const string FirstEvent = "Smoke station", EditedEvent = "Edited station";
-    private const string FirstCharacter = "Smoke keeper", EditedCharacter = "Edited keeper";
+    private const string FirstCharacter = "星火遗迹雾中驿站守门人与旧纪元看守人极长角色姓名实验", EditedCharacter = "Edited keeper";
     private string Phase;
     private int Width;
     private SubViewport View;
+    private CanvasLayer Catalog;
+    private int HubOpens, CatalogCloses;
     private string DraftRoot => ProjectSettings.GlobalizePath("user://sts2-content-editor");
     private ContentDraftStore Store => new(DraftRoot);
 
@@ -31,11 +33,18 @@ public partial class Smoke : Node
             AddChild(View);
             await Settle();
             Check(Math.Abs(View.GetVisibleRect().Size.X - Width) <= 1, "Unexpected viewport: " + View.GetVisibleRect());
-            ContentAuthoringUi.Open(View);
-            await Settle();
+            await OpenThroughCatalog();
+            Check(HubOpens == 1 && Labels().Any(l => l.Text == "我的内容包"), "Catalog did not open the production hub");
+            Check(CatalogButton("content_projects").FocusMode == Control.FocusModeEnum.None, "Hub leaked catalog focus");
             if (Phase == "seed") await Seed();
             else if (Phase == "reopen") await Reopen();
             else throw new InvalidOperationException("Unexpected test phase " + Phase);
+            if (Phase == "reopen") await Press("返回");
+            await Press("返回");
+            Check(Top() == Catalog && CatalogButton("content_projects").FocusMode == Control.FocusModeEnum.All,
+                "Catalog focus did not return after closing the hub");
+            await Press(CatalogButton("close"));
+            Check(CatalogCloses == 1 && !GodotObject.IsInstanceValid(Catalog), "Catalog failed to close exactly once");
             GD.Print($"AUTHORING_UI_SMOKE_PASS {Phase} width={Width} scale={args["--scale"]}");
             GetTree().Quit(0);
         }
@@ -44,6 +53,65 @@ public partial class Smoke : Node
             GD.PushError("AUTHORING_UI_SMOKE_FAIL " + Phase + " " + ex);
             GetTree().Quit(1);
         }
+    }
+
+    private Button CatalogButton(string id) => Descendants(Catalog).OfType<Button>().Single(b => b.Name == id);
+
+    private async Task OpenThroughCatalog()
+    {
+        Catalog = new CanvasLayer { Layer = 120 };
+        EditorNavigationUi.Navigation nav = null;
+        var kinds = new List<string>();
+        var searches = new List<string>();
+        var filters = new List<bool>();
+        int snapshots = 0;
+        nav = EditorNavigationUi.Build(Catalog, EditorUi.Scale,
+            () => { HubOpens++; ContentAuthoringUi.Open(Catalog); },
+            () => { snapshots++; nav.PatchCount.Text = "快照：1"; },
+            () => { CatalogCloses++; Catalog.QueueFree(); },
+            kind => { kinds.Add(kind); nav.SetActiveKind(kind); },
+            searches.Add, filters.Add);
+        View.AddChild(Catalog);
+        nav.SetActiveKind("card");
+        await Settle();
+        Check(kinds.Count == 0 && nav.Tabs["card"].ButtonPressed, "Catalog default tab was not marked silently");
+        var tabOrder = new[] { "relic", "potion", "event", "character", "card" };
+        foreach (var id in tabOrder.Select(t => "tab_" + t).Concat(new[] { "journal", "close", "content_projects", "onlypatched" }))
+        {
+            var control = CatalogButton(id);
+            Check(control.IsVisibleInTree() && !control.Disabled && View.GetVisibleRect().Encloses(control.GetGlobalRect()),
+                $"Catalog control {id} is clipped or hidden: {control.GetGlobalRect()}");
+        }
+        foreach (var kind in tabOrder)
+        {
+            await Press(CatalogButton("tab_" + kind));
+            Check(nav.Tabs.Count(t => t.Value.ButtonPressed) == 1 && nav.Tabs[kind].ButtonPressed,
+                "Catalog did not select " + kind + " exclusively");
+        }
+        Check(kinds.SequenceEqual(tabOrder), "Catalog tab callbacks arrived out of order");
+        var search = Descendants(Catalog).OfType<LineEdit>().Single(f => f.Name == "search");
+        Check(View.GetVisibleRect().Encloses(search.GetGlobalRect()), "Catalog search is clipped");
+        await TypeInto(search, "starter");
+        await Settle();
+        Check(searches.LastOrDefault() == "starter", "Catalog did not receive native keyboard text");
+        await Press(CatalogButton("onlypatched"));
+        await Press(CatalogButton("onlypatched"));
+        Check(filters.SequenceEqual(new[] { true, false }), "Catalog patch filter did not toggle both states");
+        await Press(CatalogButton("journal"));
+        Check(snapshots == 1 && nav.PatchCount.Text == "快照：1" && HubOpens == 0 && CatalogCloses == 0,
+            "Catalog snapshot callback did not run in isolation");
+        var tabs = Descendants(Catalog).OfType<GridContainer>().Single(g => g.Name == "catalog_tabs");
+        var searchRow = Descendants(Catalog).OfType<BoxContainer>().Single(b => b.Name == "catalog_search_row");
+        var original = View.Size;
+        View.Size = new Vector2I(300, original.Y);
+        await Settle();
+        Check(tabs.Columns == 3 && searchRow.Vertical, "Catalog did not reflow at narrow width");
+        View.Size = new Vector2I(1920, original.Y);
+        await Settle();
+        Check(tabs.Columns == 5 && !searchRow.Vertical, "Catalog did not reflow back at wide width");
+        View.Size = original;
+        await Settle();
+        await Press(CatalogButton("content_projects"));
     }
 
     private async Task Seed()
@@ -100,9 +168,41 @@ public partial class Smoke : Node
         await Press("取消 · 留在这里");
         Check(blocked.FocusMode == Control.FocusModeEnum.All, "Covered form did not regain keyboard focusability");
         Check(Field("名称").Text == "Discard this change", "Cancel discarded the event");
-        await Press("新建角色（复用原版模板）");
+        var project = Top();
+        var blockedCard = Buttons().Single(b => b.Text == "新建卡牌");
+        var blockedCharacter = Buttons().Single(b => b.Text == "新建角色（复用原版模板）");
+        var blockedCatalog = CatalogButton("content_projects");
+        await Press(blockedCard);
+        Check(Labels().Any(l => l.Text.Contains("表单尚未保存")), "Dirty event did not ask before opening a card");
         await Press("舍弃表单并切换");
-        Check(Field("角色 ID（首次保存后锁定）").Editable, "Discard did not open requested new form");
+        var cardLayer = Top();
+        Check(cardLayer != project && Buttons().Any(b => b.Text == "返回内容包"), "Discard did not open the card form");
+        var initialFocus = View.GuiGetFocusOwner();
+        Check(new[] { blockedCard, blockedCharacter, blockedCatalog }.All(b => b.FocusMode == Control.FocusModeEnum.None),
+            $"Covered focus leaked: card={blockedCard.FocusMode}, character={blockedCharacter.FocusMode}, catalog={blockedCatalog.FocusMode}, owner={initialFocus?.Name}");
+        Check(initialFocus != null && cardLayer.IsAncestorOf(initialFocus), "New card form did not get focus");
+        var visited = new HashSet<Control>();
+        for (int i = 0; i < 10; i++)
+        {
+            foreach (var pressed in new[] { true, false })
+                View.PushInput(new InputEventKey { Keycode = Key.Tab, PhysicalKeycode = Key.Tab, ShiftPressed = i >= 5, Pressed = pressed }, true);
+            await Settle();
+            var focus = View.GuiGetFocusOwner();
+            Check(focus != null && cardLayer.IsAncestorOf(focus), "Tab escaped the card form");
+            visited.Add(focus);
+        }
+        Check(visited.Count > 1, "Tab or Shift+Tab never moved between visible card controls");
+        await CheckLongCardOwner();
+        await Press("返回内容包");
+        Check(Top() == project && blockedCatalog.FocusMode == Control.FocusModeEnum.None,
+            "Closing a card did not restore the project only");
+        // The close callback rebuilds the project list. Assert on the current native buttons.
+        var currentCard = Buttons().Single(b => b.Text == "新建卡牌");
+        var currentCharacter = Buttons().Single(b => b.Text == "新建角色（复用原版模板）");
+        Check(currentCard.FocusMode == Control.FocusModeEnum.All && currentCharacter.FocusMode == Control.FocusModeEnum.All,
+            "Project controls did not regain focusability");
+        await Press(currentCharacter);
+        Check(Field("角色 ID（首次保存后锁定）").Editable, "Restored character entry was not usable");
         await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
         await Press("舍弃未保存修改并返回");
         Check(Snapshot(A).Events.Single().Title == FirstEvent, "Discarded text was written to disk");
@@ -119,6 +219,44 @@ public partial class Smoke : Node
             "Package B was not isolated");
         Check(Snapshot(A).Events.Single().Title == FirstEvent, "Creating B changed package A");
         Check(Buttons().Count(p => p.Text.StartsWith("继续编辑：")) == 2, "Project list did not refresh");
+    }
+
+    private async Task CheckLongCardOwner()
+    {
+        var owner = Descendants(Top()).OfType<OptionButton>().Single(b => b.Name == "card_owner");
+        var details = Descendants(Top()).OfType<Label>().Single(l => l.Name == "card_owner_details");
+        var popup = owner.GetPopup();
+        var full = FirstCharacter + " [" + CharacterId + "]";
+        int custom = owner.ItemCount - 1;
+        Check(custom == 6 && owner.GetItemText(custom).Length < 18 && owner.GetItemTooltip(custom).Contains(full),
+            "Owner popup row was not compact or lost its tooltip");
+
+        async Task Choose(int index)
+        {
+            await Press(owner);
+            Check(popup.Visible, "Click did not open the real owner popup");
+            Check(popup.Size.X > 0 && popup.Size.X <= Width, $"Owner popup width {popup.Size.X} exceeded {Width}");
+            // No OS window focus in headless. Trigger the native popup activation path
+            // using a temporary shortcut; do not set OptionButton.Selected directly.
+            var key = new InputEventKey { Keycode = Key.F8, PhysicalKeycode = Key.F8, Pressed = true };
+            var shortcut = new Shortcut { Events = new Godot.Collections.Array { key } };
+            popup.SetItemShortcut(index, shortcut);
+            Check(popup.ActivateItemByEvent(key, false), $"Popup did not activate row {index}");
+            popup.SetItemShortcut(index, null);
+            await Settle();
+            Check(owner.Selected == index, $"Production picker did not select {index}");
+            if (popup.Visible) popup.Hide();
+            await Settle();
+        }
+        await Choose(custom);
+        var scroll = AncestorScroll(details);
+        scroll.EnsureControlVisible(details);
+        await Settle();
+        var clip = View.GetVisibleRect().Intersection(scroll.GetGlobalRect());
+        Check(details.IsVisibleInTree() && details.Text.Contains(full) && clip.Encloses(details.GetGlobalRect()),
+            $"Full custom owner name/ID was missing or clipped: {details.GetGlobalRect()} vs {clip}");
+        await Choose(0);
+        Check(!details.IsVisibleInTree(), "Preset owner still showed stale custom details");
     }
 
     private async Task Reopen()

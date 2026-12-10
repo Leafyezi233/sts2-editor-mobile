@@ -6,7 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Fixture/**/*.cs" />
-    <Compile Include="../../src-mobile/STS2EditorMobile/Content*Ui.cs;../../src-mobile/STS2EditorMobile/AdditionalContentUi.cs;../../src-mobile/STS2EditorMobile/ContentUiLayout.cs;../../src-mobile/STS2EditorMobile/ContentDraftStore.cs;../../src-mobile/STS2EditorMobile/ContentAgent.cs;../../src-mobile/STS2EditorMobile/EventExample.cs" />
+    <Compile Include="../../src-mobile/STS2EditorMobile/Content*Ui.cs;../../src-mobile/STS2EditorMobile/EditorNavigationUi.cs;../../src-mobile/STS2EditorMobile/AdditionalContentUi.cs;../../src-mobile/STS2EditorMobile/ContentUiLayout.cs;../../src-mobile/STS2EditorMobile/ContentDraftStore.cs;../../src-mobile/STS2EditorMobile/ContentAgent.cs;../../src-mobile/STS2EditorMobile/EventExample.cs" />
     <ProjectReference Include="../../src-mobile/ContentExport/ContentExport.csproj" />
     <EmbeddedResource Include="Fixture/bin/$(Configuration)/net9.0/Fixture.dll" LogicalName="content-template.dll" />
   </ItemGroup>

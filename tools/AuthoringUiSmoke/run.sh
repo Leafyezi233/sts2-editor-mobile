@@ -20,7 +20,7 @@ touch "$XDG_DATA_HOME/NuGet/Migrations/1"
 cp -r "$root/tools/AuthoringUiSmoke" "$work/tools/"
 cp -r "$root/tools/Mono.Cecil.0.11.6" "$work/tools/"
 src="$root/src-mobile/STS2EditorMobile"
-cp "$src"/{Content*Ui.cs,AdditionalContentUi.cs,ContentUiLayout.cs,ContentDraftStore.cs,ContentAgent.cs,ContentPackage.cs,EventExample.cs} "$work/src-mobile/STS2EditorMobile/"
+cp "$src"/{Content*Ui.cs,EditorNavigationUi.cs,AdditionalContentUi.cs,ContentUiLayout.cs,ContentDraftStore.cs,ContentAgent.cs,ContentPackage.cs,EventExample.cs} "$work/src-mobile/STS2EditorMobile/"
 cp "$root"/src-mobile/ContentExport/{ContentExport.csproj,PackageExporter.cs} "$work/src-mobile/ContentExport/"
 python3 - "$work/NuGet.Config" "$sdk" <<'PYTHON'
 import sys
