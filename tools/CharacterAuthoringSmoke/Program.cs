@@ -109,6 +109,22 @@ Check(restored.Cards.Single(c => c.CharacterId == originalId).CardId == "step" &
       restored.Cards.Single(c => c.CardId == "brace").CharacterId == null &&
       restored.Relics[0].Pool == "SharedRelicPool", "choosing an initial card/relic does not change its pool ownership");
 
+var onlyRole = Example("only_role");
+onlyRole.Cards.Clear();
+onlyRole.Relics.Clear();
+onlyRole.Validate();
+Check(!onlyRole.HasCharacterPoolCards("traveler"), "character-only package uses the base reward pool");
+Check(restored.HasCharacterPoolCards("traveler"), "explicit card ownership selects the custom reward pool");
+var otherRole = new CharacterDefinition
+{
+    CharacterId = "guide", Title = traveler.Title, UseBaseStartingDeck = false,
+    StartingDeck = new() { new() { CardId = "step" } }
+};
+restored.Characters.Add(otherRole);
+restored.Validate();
+Check(!restored.HasCharacterPoolCards(otherRole.CharacterId), "a starting card owned by another role does not select the custom reward pool");
+restored.Characters.Remove(otherRole);
+
 using var after = Export(restored, template);
 using var other = Export(Example("beta"), template);
 foreach (var category in new[] { "Characters", "CardPools", "Relics" })

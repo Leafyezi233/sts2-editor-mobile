@@ -68,6 +68,10 @@ public sealed class ContentPackage
         ValidateCharacters();
     }
 
+    // Pool selection depends on authored ownership, not registration timing or the starting deck.
+    public bool HasCharacterPoolCards(string characterId) =>
+        Cards.Any(card => string.Equals(card.CharacterId, characterId, StringComparison.Ordinal));
+
     private void ValidateCharacters()
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);

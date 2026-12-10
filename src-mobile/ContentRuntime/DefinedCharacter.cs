@@ -29,7 +29,9 @@ public abstract class DefinedCharacter : CharacterModel
     protected override IEnumerable<string> ExtraAssetPaths => (IEnumerable<string>)AccessTools.PropertyGetter(typeof(CharacterModel), "ExtraAssetPaths").Invoke(BaseCharacter, null)!;
     public override int BaseOrbSlotCount => BaseCharacter.BaseOrbSlotCount;
     public override bool ShouldAlwaysShowStarCounter => BaseCharacter.ShouldAlwaysShowStarCounter;
-    public override CardPoolModel CardPool => RuntimeEntry.CharacterPools.Single(p => p.ContentId == ContentId);
+    public override CardPoolModel CardPool => PackageData.Current.HasCharacterPoolCards(ContentId)
+        ? RuntimeEntry.CharacterPools.Single(p => p.ContentId == ContentId)
+        : BaseCharacter.CardPool;
     public override RelicPoolModel RelicPool => BaseCharacter.RelicPool;
     public override PotionPoolModel PotionPool => BaseCharacter.PotionPool;
     public override IEnumerable<CardModel> StartingDeck => (Definition.UseBaseStartingDeck ? BaseCharacter.StartingDeck : Array.Empty<CardModel>())

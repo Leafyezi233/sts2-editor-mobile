@@ -143,7 +143,7 @@ internal static class AdditionalContentUi
             var hp=Number(editor,"初始生命",original.StartingHp,1,999);var gold=Number(editor,"初始金币",original.StartingGold,0,9999);
             var baseDeck=Check(editor,"保留模板角色初始卡组，再添加下方卡牌",original.UseBaseStartingDeck);
             var baseRelics=Check(editor,"保留模板角色初始遗物，再添加下方遗物",original.UseBaseStartingRelics);
-            Label(editor,"这里设置的是开局带什么。专属掉落卡池另由卡牌的「所属角色」决定，选为初始卡不会更改归属。遗物仍属共享遗物池。");
+            Label(editor,"这里设置的是开局带什么。没有专属卡时，卡牌奖励使用原版模板的卡池；给本包卡牌设置「所属角色」后，才用该角色的专属卡池。选为初始卡不更改归属。遗物仍属共享遗物池。");
             Label(editor,"本包初始卡每种 1–20 张（0 不加入），最多 64 种、合计 100 张；本包初始遗物每件只能选一次，最多 16 件。不计模板自带内容。关闭模板的任一初始项时，该项至少从本包选一件。");
             // Keep previously chosen cards and relics in their saved order. New selections follow package order.
             var cards=new List<(string Id,SpinBox Count)>();
