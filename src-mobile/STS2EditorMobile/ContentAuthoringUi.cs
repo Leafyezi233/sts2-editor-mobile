@@ -25,14 +25,14 @@ internal static class ContentAuthoringUi
         }
         if(viewport!=null)Suspend(viewport);
         var layer = new CanvasLayer { Layer = depth }; parent.AddChild(layer);
-        var bg = new ColorRect { Color = new Color(.055f,.06f,.09f,1),
+        var bg = new ColorRect { Name="authoring_backdrop", Color = new Color(.055f,.06f,.09f,1),
             MouseFilter = Control.MouseFilterEnum.Stop, FocusMode=Control.FocusModeEnum.All };
         layer.AddChild(bg); bg.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);bg.GrabFocus();
         layer.TreeExiting+=()=>{
             foreach(var (control,mode) in leases)
                 if(GodotObject.IsInstanceValid(control) && control.IsInsideTree() && !control.IsQueuedForDeletion() && control.FocusMode==Control.FocusModeEnum.None)
                     control.FocusMode=mode;
-            if(previous!=null && GodotObject.IsInstanceValid(previous) && previous.IsVisibleInTree() && !previous.IsQueuedForDeletion())
+            if(previous!=null && GodotObject.IsInstanceValid(previous) && previous.IsVisibleInTree() && !previous.IsQueuedForDeletion() && previous.FocusMode!=Control.FocusModeEnum.None)
                 previous.GrabFocus();
         };
         return layer;
@@ -47,7 +47,17 @@ internal static class ContentAuthoringUi
         body.AddChild(new Label { Text=question, AutowrapMode=TextServer.AutowrapMode.WordSmart });
         body.AddChild(ContentUiLayout.ActionButton("取消 · 留在这里", Stay));
         bool resolved=false;
-        body.AddChild(ContentUiLayout.ActionButton(accept, () => { if(resolved)return; resolved=true; layer.QueueFree(); action(); }));
+        body.AddChild(ContentUiLayout.ActionButton(accept, () =>
+        {
+            if(resolved)return;
+            resolved=true;
+            // QueueFree alone exits at the end of the frame: if action opens a new
+            // screen now, this dialog would later restore focus behind that screen.
+            // Detach synchronously (TreeExiting releases our lease); defer destruction.
+            layer.QueueFree();
+            parent.RemoveChild(layer);
+            action();
+        }));
     }
 
     internal static void ShowNotice(CanvasLayer parent,string text)

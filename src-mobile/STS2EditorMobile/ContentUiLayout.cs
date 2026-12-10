@@ -121,6 +121,12 @@ internal static class ContentUiLayout
         var back = ActionButton("返回", close);
         back.SizeFlagsHorizontal=Control.SizeFlags.ExpandFill;
         header.AddChild(back);
+        // Enter the actual form's focus chain, not the separate full-screen backdrop.
+        // Without this handoff Tab cannot reach form controls after opening a dialog.
+        if(layer.GetNodeOrNull<Control>("authoring_backdrop") is Control backdrop) {
+            back.GrabFocus();
+            if(back.HasFocus()) backdrop.FocusMode=Control.FocusModeEnum.None;
+        }
         if(notice!=null)
         {
             // A long graph diagnostic or export path must not push the entire form off a phone.
