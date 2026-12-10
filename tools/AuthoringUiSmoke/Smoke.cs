@@ -126,7 +126,7 @@ public partial class Smoke : Node
         var before = Snapshot(A);
         var other = Snapshot(B);
         var untouchedB = ContentAgent.Fingerprint(other);
-        await Press("继续编辑：" + A + "  [" + before.PackageId + "]");
+        await PressProject(A, before.PackageId);
         await Press("编辑：" + FirstEvent + " [" + EventId + "]");
         var eventId = Field("事件 ID（已保存，不可修改）");
         Check(!eventId.Editable && eventId.Text == EventId, "Event ID not restored and locked");
@@ -159,7 +159,7 @@ public partial class Smoke : Node
         Check(ContentAgent.Fingerprint(exported) == ContentAgent.Fingerprint(a), "Export differed from saved draft");
         Check(ContentAgent.Fingerprint(Snapshot(B)) == untouchedB, "Package B changed while editing/exporting A");
         await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
-        await Press("继续编辑：" + B + "  [" + other.PackageId + "]");
+        await PressProject(B, other.PackageId);
         Check(Buttons().Any(p => p.Text == "编辑：Station in B [" + EventId + "]") &&
               !Buttons().Any(p => p.Text.Contains(EditedCharacter)), "Wrong content shown in B");
     }
@@ -225,9 +225,19 @@ public partial class Smoke : Node
         return null;
     }
 
-    private async Task Press(string text)
+    private Task PressProject(string name, string id)
     {
-        var b = Buttons().Single(x => x.Text == text);
+        var buttons = Buttons().Where(b => b.Text.StartsWith("继续编辑：")).ToArray();
+        var project = buttons.SingleOrDefault(b => b.Name == "continue_" + id)
+            ?? buttons.Single(b => b.Text.StartsWith("继续编辑：" + name));
+        return Press(project);
+    }
+
+    private Task Press(string text) => Press(Buttons().Single(x => x.Text == text));
+
+    private async Task Press(Button b)
+    {
+        string text = b.Text;
         var scroll = AncestorScroll(b);
         if (scroll != null) scroll.EnsureControlVisible(b);
         await Settle();
