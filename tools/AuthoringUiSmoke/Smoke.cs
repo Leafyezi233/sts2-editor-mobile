@@ -94,7 +94,7 @@ public partial class Smoke : Node
         await Press("新建角色（复用原版模板）");
         await Press("舍弃表单并切换");
         Check(Field("角色 ID（首次保存后锁定）").Editable, "Discard did not open requested new form");
-        await Press("返回 / 关闭");
+        await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
         await Press("舍弃未保存修改并返回");
         Check(Snapshot(A).Events.Single().Title == FirstEvent, "Discarded text was written to disk");
 
@@ -104,7 +104,7 @@ public partial class Smoke : Node
         Field("事件 ID（保存后固定）").Text = EventId; // Same local ID, a different package.
         Field("名称").Text = "Station in B";
         await Press("保存此事件到草稿");
-        await Press("返回 / 关闭");
+        await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
         var b = Snapshot(B);
         Check(b.PackageId != a.PackageId && b.Events.Single().Title == "Station in B" && b.Characters.Count == 0,
             "Package B was not isolated");
@@ -145,7 +145,7 @@ public partial class Smoke : Node
         var exported = JsonSerializer.Deserialize<ContentPackage>(content)!;
         Check(ContentAgent.Fingerprint(exported) == ContentAgent.Fingerprint(a), "Export differed from saved draft");
         Check(ContentAgent.Fingerprint(Snapshot(B)) == untouchedB, "Package B changed while editing/exporting A");
-        await Press("返回 / 关闭");
+        await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
         await Press("继续编辑：" + B + "  [" + other.PackageId + "]");
         Check(Buttons().Any(p => p.Text == "编辑：Station in B [" + EventId + "]") &&
               !Buttons().Any(p => p.Text.Contains(EditedCharacter)), "Wrong content shown in B");
@@ -216,6 +216,8 @@ public partial class Smoke : Node
         var rect = b.GetGlobalRect();
         var clip = View.GetVisibleRect();
         if (scroll != null) clip = clip.Intersection(scroll.GetGlobalRect());
+        if (scroll != null)
+            Check(clip.Size.Y >= rect.Size.Y, $"Scroll area cannot fit button {text}; button {rect}, clip {clip}");
         Check(!b.Disabled && clip.HasPoint(rect.GetCenter()), $"Cannot click {text}; button {rect}, clip {clip}");
         if (rect.Position.X < clip.Position.X - 1 || rect.End.X > clip.End.X + 1)
         {
