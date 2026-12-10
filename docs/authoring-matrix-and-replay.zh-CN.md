@@ -21,7 +21,7 @@
 
 ## 如何复验
 
-1. **离线与布局**：运行 `tools/EventAuthoringSmoke`、`CharacterAuthoringSmoke`、`DraftAuthoringSmoke`、`LegacyPatchSmoke`、`AgentSmoke`、`PersistenceSmoke` 各自的 `dotnet run --project <path> -c Release`。事件和角色结构测试可用合成模板；不能把它们当独立作品已在游戏注册。另见 [Godot 控件测试](../tools/AuthoringUiSmoke/README.md)；它使用真实 Godot 界面而非 STS2 宿主。
+1. **离线与布局**：用 `dotnet run --project tools/<名称> -c Release` 分别运行 `EventAuthoringSmoke`、`EventRuntimeSmoke`、`CharacterAuthoringSmoke`、`DraftAuthoringSmoke`、`LegacyPatchSmoke`、`NativeTemplateSmoke`、`AgentSmoke`、`PersistenceSmoke`。事件回调测试直接执行生产选项逻辑，由替身记录扣款、回血、分支、双击和失败；模板选择测试使用另一程序集内的同名类型做反例。这些证据不等于游戏命令或存档已验证。另见 [Godot 控件测试](../tools/AuthoringUiSmoke/README.md)：点生产的原版目录导航进入「我的内容包」，用两个独立进程保存再打开。目录数据与 STS2 宿主仍由替身提供。
 2. **Windows 真实依赖与独立包结构**：在源码隔离目录，以合法安装的 v0.114.0 游戏为**只读引用**。以下命令不会把作品装进游戏。输出目录必须事先不存在，其父目录应为隔离工作区。
    ```powershell
    dotnet build src-mobile/STS2EditorMobile/STS2EditorMobile.csproj -c Release "-p:GameDir=<游戏路径>"
