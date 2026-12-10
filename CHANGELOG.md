@@ -341,3 +341,15 @@ producer: moyuugpt/gpt-6.1-sol。
 
 - [更新ZIP](<E:/sts2-editor-port/releases/STS2EditorMobile-agent-fix1-20261106.zip>) 270795字节，SHA256 `45A7DD8A895F2930C111F3E64434F3EE0B0594F8BC3450F026993DDE9C44752E`。包含上一节已编译修复及更新说明，5个正斜线条目；归档内DLL的SHA256与当前Release一致，验证命令退出0。未启动游戏/部署手机。
 - 打包后首次哈希验证因当前PowerShell运行时缺少 `System.Convert.ToHexString` 退出1；ZIP已完成且保留，改用BitConverter后读取同一ZIP验证通过，未重复生成。
+## [建立远端仓库] — 2026-12-10
+
+producer: trae-cn/deepseek-v4.1-flash-max。仅版本控制与文档，未改任何功能源码、未编译、未部署、未启动游戏。
+
+- 首次纳入版本控制：项目根此前**没有 .git**（`git remote -v` 报 `fatal: not a git repository`）；唯一的 .git 是参考仓库克隆 `src/`（origin `https://ghproxy.net/https://github.com/ForeverVirus/STS2_Editor.git`，HEAD `d68812e Add graph trigger editing for relics and potions`），与本项目代码无关。
+- 远端：`git@github.com:Leafyezi233/sts2-editor-mobile.git`（SSH，默认分支 main）。`git init -b main` → 首次提交 `43ef00c` → `git push -u origin main` 退出 0，远端 `* [new branch] main -> main`；GitHub API 复核 `pushed_at=2026-12-10T03:41:53Z`、commit `43ef00c`、`files=67`、顶层为 `.gitattributes/.gitignore/CHANGELOG.md/README.md/src-mobile/tools`。
+- 新增 [.gitignore](<E:/sts2-editor-port/.gitignore>)：忽略 `/src/`（参考克隆）、`/src.zip`（62MB 残留）、`/apidump/`（游戏程序集符号转储）、`/releases/`、`/acceptance/`、`bin/`、`obj/`、`/tools/mono.cecil.0.11.6.nupkg`（与已解包的 `tools/Mono.Cecil.0.11.6/` 重复）、`*.log/*.tmp/*.bak`。
+- 新增 [.gitattributes](<E:/sts2-editor-port/.gitattributes>)：`* text=auto eol=lf`，dll/pdb/zip/png 标 binary，消除 CRLF 警告。
+- 新增 [README.md](<E:/sts2-editor-port/README.md>)：项目定位、三个子项目与工具目录说明、构建命令（`dotnet build src-mobile/STS2EditorMobile/STS2EditorMobile.csproj -c Release`，`-p:GameDir=` 覆盖）、桌面安装方式（**必须走 `steam://rungameid/2868840`**，直接拉 exe 会因 Steamworks 未初始化而跳过全部 mod）、状态指向 CHANGELOG、许可说明（本项目暂无许可；Mono.Cecil 为第三方 MIT）。
+- 入库内容：67 个文件、约 1.75 MB，仅 `src-mobile/`（30 文件）与 `tools/`（33 文件）+ 三个文档；已确认不含密钥（`sk-…`/`api_key=`/`Bearer` 扫描无命中）。
+- 未做：未打 tag、未建 release、未设置 LICENSE、未把 `releases/` 下的 ZIP 作为附件上传。
+
