@@ -35,15 +35,37 @@ internal static class ContentEditorUi
         var cost = new SpinBox { MinValue = 0, MaxValue = 9, Step = 1, Value = 1, CustomMinimumSize = ContentUiLayout.FieldSize }; Label("费用"); ContentUiLayout.AddNumber(box, cost);
         OptionButton Choice(string label, string[] values)
         {
-            Label(label); var choice = new OptionButton { CustomMinimumSize = ContentUiLayout.FieldSize };
+            Label(label); var choice = new OptionButton { FitToLongestItem=false, ClipText=true, CustomMinimumSize=ContentUiLayout.FieldSize };
             foreach (var value in values) choice.AddItem(value); box.AddChild(choice); return choice;
         }
         var pools = new[] { "IroncladCardPool", "SilentCardPool", "RegentCardPool", "NecrobinderCardPool", "DefectCardPool", "ColorlessCardPool" };
         var pool = Choice("所属角色（决定奖励卡池，初始卡组另设）", new[]{"铁甲战士","静默猎手","储君","死灵契约师","故障机器人","无色卡"});
+        pool.Name="card_owner";
+        var ownerDetails=new Label { Name="card_owner_details", AutowrapMode=TextServer.AutowrapMode.WordSmart };
+        box.AddChild(ownerDetails);
+        void ShowOwner()
+        {
+            int index=pool.Selected-pools.Length;
+            ownerDetails.Visible=index>=0 && index<package.Characters.Count;
+            if(ownerDetails.Visible) {
+                var c=package.Characters[index];
+                ownerDetails.Text="自建角色："+c.Title+" ["+c.CharacterId+"]";
+            }
+        }
+        pool.ItemSelected+=_=>ShowOwner();
         void RefreshOwners()
         {
             pool.Clear();foreach(var name in new[]{"铁甲战士","静默猎手","储君","死灵契约师","故障机器人","无色卡"})pool.AddItem(name);
-            foreach(var c in package.Characters)pool.AddItem("自建："+c.Title+" ["+c.CharacterId+"]");
+            for(int i=0;i<package.Characters.Count;i++) {
+                var c=package.Characters[i];
+                var text=new System.Globalization.StringInfo(c.Title);
+                // The popup measures every option. Keep rows compact even if resized;
+                // ordinal disambiguates identical prefixes; full ID and name appear below.
+                string shortTitle=text.LengthInTextElements<=4?c.Title:text.SubstringByTextElements(0,4)+"…";
+                pool.AddItem((i+1)+". "+shortTitle);
+                pool.SetItemTooltip(pools.Length+i,c.Title+" ["+c.CharacterId+"]");
+            }
+            ShowOwner();
         }
         var types = new[] { "Auto", "Attack", "Skill" };
         var rarities = new[] { "Common", "Uncommon", "Rare" };
@@ -89,7 +111,7 @@ internal static class ContentEditorUi
         void Show(int index)
         {
             selected=index;cardId.Editable=false; var c=package.Cards[index]; cardId.Text=c.CardId;title.Text=c.Title;cost.Value=c.Cost;
-            RefreshOwners();pool.Select(c.CharacterId!=null ? 6+package.Characters.FindIndex(x=>x.CharacterId==c.CharacterId) : Array.IndexOf(pools,c.Pool));
+            RefreshOwners();pool.Select(c.CharacterId!=null ? 6+package.Characters.FindIndex(x=>x.CharacterId==c.CharacterId) : Array.IndexOf(pools,c.Pool));ShowOwner();
             upgradeCost.Value=c.UpgradedCost ?? -1;type.Select(Array.IndexOf(types,c.Type));rarity.Select(Array.IndexOf(rarities,c.Rarity));
             foreach(var item in keywords) item.Value.ButtonPressed=c.Keywords.Contains(item.Key);
             foreach(var child in effects.GetChildren()) { effects.RemoveChild(child);child.QueueFree(); } rows.Clear();

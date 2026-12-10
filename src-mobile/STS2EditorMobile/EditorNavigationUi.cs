@@ -139,7 +139,7 @@ internal static class EditorNavigationUi
         list.AddThemeConstantOverride("separation", S(6));
         scroll.AddChild(list);
 
-        Viewport? viewport = null;
+        Viewport viewport = null;
         void Fit()
         {
             if (viewport == null) return;
