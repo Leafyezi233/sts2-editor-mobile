@@ -12,7 +12,7 @@ public abstract class DefinedCharacter : CharacterModel
 {
     public string ContentId { get; }
     public CharacterDefinition Definition => PackageData.Current.Characters.Single(c => c.CharacterId == ContentId);
-    public CharacterModel BaseCharacter => ModelDb.AllCharacters.Single(c => c is not DefinedCharacter && c.GetType().Name == Definition.BaseCharacter);
+    public CharacterModel BaseCharacter => NativeTemplates.Character(Definition.BaseCharacter);
     protected DefinedCharacter(string id) { ContentId = id; }
     public override bool IsPlayable => true;
     public override Color NameColor => BaseCharacter.NameColor;
@@ -31,7 +31,7 @@ public abstract class DefinedCharacter : CharacterModel
     public override bool ShouldAlwaysShowStarCounter => BaseCharacter.ShouldAlwaysShowStarCounter;
     public override CardPoolModel CardPool => PackageData.Current.HasCharacterPoolCards(ContentId)
         ? RuntimeEntry.CharacterPools.Single(p => p.ContentId == ContentId)
-        : BaseCharacter.CardPool;
+        : NativeTemplates.CharacterPool(Definition.BaseCharacter);
     public override RelicPoolModel RelicPool => BaseCharacter.RelicPool;
     public override PotionPoolModel PotionPool => BaseCharacter.PotionPool;
     public override IEnumerable<CardModel> StartingDeck => (Definition.UseBaseStartingDeck ? BaseCharacter.StartingDeck : Array.Empty<CardModel>())
@@ -56,7 +56,7 @@ public abstract class DefinedCharacterPool : CardPoolModel
     public string ContentId { get; }
     protected DefinedCharacterPool(string id) { ContentId = id; }
     private CharacterDefinition Definition => PackageData.Current.Characters.Single(c => c.CharacterId == ContentId);
-    private CardPoolModel BasePool => ModelDb.AllCharacters.Single(c => c is not DefinedCharacter && c.GetType().Name == Definition.BaseCharacter).CardPool;
+    private CardPoolModel BasePool => NativeTemplates.CharacterPool(Definition.BaseCharacter);
     public override string Title => Definition.Title;
     public override string EnergyColorName => BasePool.EnergyColorName;
     public override string CardFrameMaterialPath => BasePool.CardFrameMaterialPath;

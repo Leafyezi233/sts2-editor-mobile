@@ -14,7 +14,8 @@ public static class RuntimeEntry
     internal static readonly List<DefinedCharacter> Characters = new();
     internal static readonly List<DefinedCharacterPool> CharacterPools = new();
     internal static readonly Dictionary<ModelId, CardPoolModel> Pools = new();
-    internal static IEnumerable<CardModel> CardsFor(CardPoolModel pool) => Cards.Where(c => Pools.TryGetValue(c.Id, out var assigned) && assigned.Id.Equals(pool.Id));
+    internal static IEnumerable<CardModel> CardsFor(CardPoolModel pool) => Cards.Where(c => Pools.TryGetValue(c.Id, out var assigned) &&
+        NativeTemplateSelector.SameRuntimePoolType(assigned, pool) && assigned.Id.Equals(pool.Id));
     private static bool _registering;
     public static void Init() => new Harmony("sts2.content." + PackageData.Current.PackageId).PatchAll(typeof(RuntimeEntry).Assembly);
     internal static void Register()
@@ -43,7 +44,7 @@ public static class RuntimeEntry
             {
                 var definition = PackageData.Find(card.ContentId);
                 CardPoolModel pool = definition.CharacterId != null ? CharacterPools.Single(p => p.ContentId == definition.CharacterId)
-                    : ModelDb.AllCardPools.Single(p => p.GetType().Name == definition.Pool);
+                    : NativeTemplates.CardPool(definition.Pool);
                 field.SetValue(card, pool); Pools[card.Id] = pool;
             }
         }

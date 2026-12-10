@@ -8,7 +8,7 @@ internal static class RelicsPatch
 {
     [HarmonyPostfix] static void Postfix(RelicPoolModel __instance, ref IEnumerable<RelicModel> __result)
     {
-        if (__instance.GetType().Name == "SharedRelicPool")
+        if (NativeTemplates.IsSharedRelicPool(__instance))
             __result = __result.Concat(RuntimeEntry.Relics).DistinctBy(r => r.Id);
     }
 }
@@ -17,7 +17,7 @@ internal static class RelicIdsPatch
 {
     [HarmonyPostfix] static void Postfix(RelicPoolModel __instance, ref HashSet<ModelId> __result)
     {
-        if (__instance.GetType().Name == "SharedRelicPool")
+        if (NativeTemplates.IsSharedRelicPool(__instance))
             __result = __result.Concat(RuntimeEntry.Relics.Select(r => r.Id)).ToHashSet();
     }
 }
