@@ -1,6 +1,9 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace STS2EditorMobile.Content;
@@ -8,6 +11,8 @@ namespace STS2EditorMobile.Content;
 // Pure data contract: deliberately independent of Godot and game assemblies.
 public sealed class ContentPackage
 {
+    public const int CurrentSchemaVersion = 4;
+
     public int SchemaVersion { get; set; } = 1;
     public string PackageId { get; set; } = "";
     public string Name { get; set; } = "";
@@ -15,29 +20,37 @@ public sealed class ContentPackage
     public List<RelicDefinition> Relics { get; set; } = new();
     public List<EventDefinition> Events { get; set; } = new();
     public List<CharacterDefinition> Characters { get; set; } = new();
+    public List<AssetEntryDefinition> Assets { get; set; } = new();
     public static readonly string[] BuiltInCharacters = { "Ironclad", "Silent", "Regent", "Necrobinder", "Defect" };
 
     // Preserve a missing SchemaVersion as v1. Migration never changes legacy card identities.
     public void UpgradeToCurrent()
     {
         Validate();
-        SchemaVersion = 3;
+        SchemaVersion = CurrentSchemaVersion;
     }
 
     public void Validate()
     {
-        if (SchemaVersion is not (1 or 2 or 3)) throw new ArgumentException("Unsupported content schema.");
+        if (SchemaVersion is not (1 or 2 or 3 or 4)) throw new ArgumentException("Unsupported content schema.");
         RequireId(PackageId);
         if (string.IsNullOrWhiteSpace(Name)) throw new ArgumentException("Package name is required.");
-        if (Cards == null || Relics == null || Events == null || Characters == null)
+        if (Cards == null || Relics == null || Events == null || Characters == null || Assets == null)
             throw new ArgumentException("Content collections cannot be null.");
         if (SchemaVersion == 1 && (Cards.Count < 1 || Relics.Count != 0 || Events.Count != 0))
             throw new ArgumentException("Schema 1 supports nonempty card-only packages. Migrate before adding content.");
-        if (SchemaVersion < 3 && (Characters.Count != 0 || Cards.Any(c => c?.CharacterId != null))) throw new ArgumentException("Custom characters require schema 3.");
+        if (SchemaVersion < 3 && (Characters.Count != 0 || Cards.Any(c => c?.CharacterId != null)))
+            throw new ArgumentException("Custom characters require schema 3.");
+        if (SchemaVersion < 4 && Assets.Count != 0)
+            throw new ArgumentException("Custom assets require schema 4.");
         if (Characters.Count > 16) throw new ArgumentException("Maximum 16 characters per package.");
+        if (Assets.Count > PngAssetGuard.MaxAssets) throw new ArgumentException("Maximum 128 custom assets per package.");
         if (Cards.Count > 256 || Relics.Count > 256 || Events.Count > 128 ||
             Cards.Count + Relics.Count + Events.Count + Characters.Count == 0)
             throw new ArgumentException("A package needs content (max 256 cards, 256 relics, 128 events).");
+
+        var assetsById = ValidateAssets();
+
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var card in Cards)
         {
@@ -46,8 +59,14 @@ public sealed class ContentPackage
             if (!ids.Add(card.CardId)) throw new ArgumentException("Duplicate card ID: " + card.CardId);
             if (string.IsNullOrWhiteSpace(card.Title)) throw new ArgumentException("Card title is required.");
             if (card.Cost < 0 || card.Cost > 9) throw new ArgumentException("Cost must be 0–9.");
-            if (card.CharacterId != null) { RequireId(card.CharacterId); if (!Characters.Any(c => c != null && c.CharacterId == card.CharacterId)) throw new ArgumentException("Unknown card character: " + card.CharacterId); }
-            if (card.CharacterId == null && !new[] { "IroncladCardPool", "SilentCardPool", "RegentCardPool", "NecrobinderCardPool", "DefectCardPool", "ColorlessCardPool" }.Contains(card.Pool)) throw new ArgumentException("Unsupported card pool.");
+            if (card.CharacterId != null)
+            {
+                RequireId(card.CharacterId);
+                if (!Characters.Any(c => c != null && c.CharacterId == card.CharacterId))
+                    throw new ArgumentException("Unknown card character: " + card.CharacterId);
+            }
+            if (card.CharacterId == null && !new[] { "IroncladCardPool", "SilentCardPool", "RegentCardPool", "NecrobinderCardPool", "DefectCardPool", "ColorlessCardPool" }.Contains(card.Pool))
+                throw new ArgumentException("Unsupported card pool.");
             if (card.UpgradedCost is < 0 or > 9) throw new ArgumentException("Upgrade cost must be 0–9.");
             if (!new[] { "Auto", "Attack", "Skill" }.Contains(card.Type)) throw new ArgumentException("Unsupported card type.");
             if (!new[] { "Common", "Uncommon", "Rare" }.Contains(card.Rarity)) throw new ArgumentException("Unsupported rarity.");
@@ -56,16 +75,93 @@ public sealed class ContentPackage
                 throw new ArgumentException("Invalid or duplicate keywords.");
             if (card.Effects == null || card.Effects.Count < 1 || card.Effects.Count > 32)
                 throw new ArgumentException("A card must contain 1–32 effects.");
+            if (SchemaVersion < 4 && card.DescriptionTemplate != null)
+                throw new ArgumentException("Custom card description templates require schema 4.");
+            ValidateCustomArtReference(card.CustomArtAssetId, "card", assetsById, "card " + card.CardId);
             foreach (var effect in card.Effects)
             {
                 if (effect == null || !new[] { "damage", "block", "draw", "energy", "strength", "weak", "vulnerable" }.Contains(effect.Kind))
                     throw new ArgumentException("Unsupported effect.");
                 if (effect.Amount < 0 || effect.Amount > 999 || effect.UpgradedAmount < 0 || effect.UpgradedAmount > 999)
                     throw new ArgumentException("Effect amounts must be 0–999.");
+                string target = effect.Target ?? "auto";
+                if (target is not ("auto" or "single_enemy" or "all_enemies" or "self"))
+                    throw new ArgumentException("Unsupported effect target: " + target);
+                if (SchemaVersion < 4 && target != "auto")
+                    throw new ArgumentException("Explicit effect targets require schema 4.");
+                if (effect.Condition != null)
+                {
+                    if (SchemaVersion < 4)
+                        throw new ArgumentException("Effect conditions require schema 4.");
+                    ValidateEffectCondition(effect.Condition);
+                }
             }
+            if (card.DescriptionTemplate != null)
+                CardDescriptionHelper.ValidateTemplate(card, card.DescriptionTemplate);
         }
-        ValidateAdditionalContent();
+        ValidateAdditionalContent(assetsById);
         ValidateCharacters();
+    }
+
+    private Dictionary<string, AssetEntryDefinition> ValidateAssets()
+    {
+        var byId = new Dictionary<string, AssetEntryDefinition>(StringComparer.Ordinal);
+        var files = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < Assets.Count; i++)
+        {
+            var asset = Assets[i];
+            if (asset == null) throw new ArgumentException($"Null asset entry at index {i}.");
+            RequireId(asset.AssetId);
+            if (!byId.TryAdd(asset.AssetId, asset))
+                throw new ArgumentException("Duplicate asset ID: " + asset.AssetId);
+            if (!PngAssetGuard.IsValidFileName(asset.FileName))
+                throw new ArgumentException("Invalid asset filename (must match ^[a-z0-9][a-z0-9_-]{0,47}\\.png$): " + (asset.FileName ?? "(null)"));
+            if (!files.Add(asset.FileName))
+                throw new ArgumentException("Duplicate asset filename: " + asset.FileName);
+            if (asset.Usage is not ("card" or "relic" or "event"))
+                throw new ArgumentException("Unsupported asset usage: " + (asset.Usage ?? "(null)"));
+            if (!PngAssetGuard.IsValidSha256(asset.Sha256))
+                throw new ArgumentException("Invalid asset SHA256 (must be 64 lowercase hex chars) for " + asset.AssetId);
+        }
+        return byId;
+    }
+
+    private void ValidateCustomArtReference(string? assetId, string expectedUsage, Dictionary<string, AssetEntryDefinition> assetsById, string ownerScope)
+    {
+        if (assetId == null) return;
+        if (SchemaVersion < 4)
+            throw new ArgumentException($"Custom art on {ownerScope} requires schema 4.");
+        RequireId(assetId);
+        if (!assetsById.TryGetValue(assetId, out var asset))
+            throw new ArgumentException($"Custom art asset '{assetId}' referenced by {ownerScope} is not declared in Assets.");
+        if (!string.Equals(asset.Usage, expectedUsage, StringComparison.Ordinal))
+            throw new ArgumentException($"Custom art asset '{assetId}' has usage '{asset.Usage}', expected '{expectedUsage}' for {ownerScope}.");
+    }
+
+    private static void ValidateEffectCondition(EffectCondition condition)
+    {
+        switch (condition.Kind)
+        {
+            case "always":
+            case "is_upgraded":
+                if (condition.Value != 0)
+                    throw new ArgumentException($"Condition '{condition.Kind}' requires Value = 0.");
+                break;
+            case "hp_percent_at_most":
+                if (condition.Value is < 1 or > 100)
+                    throw new ArgumentException("Condition 'hp_percent_at_most' requires Value 1–100.");
+                break;
+            case "has_block":
+                if (condition.Value is < 1 or > 999)
+                    throw new ArgumentException("Condition 'has_block' requires Value 1–999.");
+                break;
+            case "hand_count_at_least":
+                if (condition.Value is < 1 or > 10)
+                    throw new ArgumentException("Condition 'hand_count_at_least' requires Value 1–10.");
+                break;
+            default:
+                throw new ArgumentException("Unsupported effect condition: " + (condition.Kind ?? "(null)"));
+        }
     }
 
     // Pool selection depends on authored ownership, not registration timing or the starting deck.
@@ -127,7 +223,7 @@ public sealed class ContentPackage
         }
     }
 
-    private void ValidateAdditionalContent()
+    private void ValidateAdditionalContent(Dictionary<string, AssetEntryDefinition> assetsById)
     {
         var relicIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var relic in Relics)
@@ -140,6 +236,7 @@ public sealed class ContentPackage
                 throw new ArgumentException("Unsupported relic rarity.");
             // Start with a shared pool; character pools require explicit engine adapters.
             if (relic.Pool != "SharedRelicPool") throw new ArgumentException("Unsupported relic pool.");
+            ValidateCustomArtReference(relic.CustomArtAssetId, "relic", assetsById, "relic " + relic.RelicId);
             if (relic.Rules == null || relic.Rules.Count is < 1 or > 16)
                 throw new ArgumentException("A relic needs 1–16 rules.");
             foreach (var rule in relic.Rules)
@@ -154,10 +251,10 @@ public sealed class ContentPackage
                 ValidateActions(rule.Effects, combat ? new[] { "block", "draw", "energy", "strength" } : new[] { "heal", "gold" }, false);
             }
         }
-        ValidateEvents();
+        ValidateEvents(assetsById);
     }
 
-    private void ValidateEvents()
+    private void ValidateEvents(Dictionary<string, AssetEntryDefinition> assetsById)
     {
         var messageJson = new System.Text.Json.JsonSerializerOptions
         {
@@ -183,6 +280,7 @@ public sealed class ContentPackage
             Id(whereEvent, "事件 ID", ev.EventId);
             if (!eventIds.Add(ev.EventId)) throw Error(whereEvent, "事件 ID 重复。");
             if (string.IsNullOrWhiteSpace(ev.Title)) throw Error(whereEvent, "请填写事件名称。");
+            ValidateCustomArtReference(ev.CustomArtAssetId, "event", assetsById, "event " + ev.EventId);
             if (ev.Acts == null || ev.Acts.Count is < 1 or > 3 || ev.Acts.Distinct().Count() != ev.Acts.Count || ev.Acts.Any(a => a is < 1 or > 3))
                 throw Error(whereEvent, $"章节 [{(ev.Acts == null ? "空值" : string.Join(", ", ev.Acts))}] 无效；请选择不重复的 1–3 章。");
             if (ev.Pages == null || ev.Pages.Count is < 1 or > 32)
@@ -342,6 +440,191 @@ public sealed class ContentPackage
     }
 }
 
+public static class PngAssetGuard
+{
+    public const int MaxFileBytes = 512 * 1024;
+    public const int MaxTotalBytes = 16 * 1024 * 1024;
+    public const int MaxAssets = 128;
+    public const int MaxWidth = 1024;
+    public const int MaxHeight = 1024;
+
+    private static readonly Regex FileNamePattern = new(@"\A[a-z0-9][a-z0-9_-]{0,47}\.png\z", RegexOptions.CultureInvariant);
+    private static readonly Regex Sha256Pattern = new(@"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
+    private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+
+    public static bool IsValidFileName(string? fileName) =>
+        fileName != null && FileNamePattern.IsMatch(fileName);
+
+    public static bool IsValidSha256(string? sha256) =>
+        sha256 != null && Sha256Pattern.IsMatch(sha256);
+
+    public static string ComputeSha256Hex(byte[] bytes) =>
+        Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    public static void ValidatePngBytes(byte[]? bytes, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (bytes == null || bytes.Length < 33)
+            throw new ArgumentException("PNG 文件无效或已截断。");
+        if (bytes.Length > MaxFileBytes)
+            throw new ArgumentException($"PNG 文件体积超出上限（{bytes.Length} B > {MaxFileBytes} B）。");
+        for (int i = 0; i < PngSignature.Length; i++)
+        {
+            if (bytes[i] != PngSignature[i])
+                throw new ArgumentException("文件头不是合法 PNG 魔数（89 50 4E 47 0D 0A 1A 0A）。");
+        }
+        // First chunk must be IHDR with 13-byte payload.
+        int ihdrLen = ReadBigEndianInt32(bytes, 8);
+        if (ihdrLen != 13 || bytes[12] != (byte)'I' || bytes[13] != (byte)'H' || bytes[14] != (byte)'D' || bytes[15] != (byte)'R')
+            throw new ArgumentException("PNG 缺少合法的 IHDR 图像头。");
+        width = ReadBigEndianInt32(bytes, 16);
+        height = ReadBigEndianInt32(bytes, 20);
+        if (width < 1 || width > MaxWidth || height < 1 || height > MaxHeight)
+            throw new ArgumentException($"PNG 尺寸 {width}×{height} 超出允许范围（1–{MaxWidth}×1–{MaxHeight}）。");
+    }
+
+    public static string DeriveAssetId(string fileName, string usage)
+    {
+        if (!IsValidFileName(fileName))
+            throw new ArgumentException("Invalid asset filename: " + fileName);
+        if (usage is not ("card" or "relic" or "event"))
+            throw new ArgumentException("Unsupported asset usage: " + usage);
+        string stem = fileName[..^4].Replace('-', '_');
+        string candidate = usage + "_" + stem;
+        if (candidate.Length > 48)
+        {
+            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(usage + ":" + fileName))).ToLowerInvariant()[..8];
+            candidate = candidate[..39] + "_" + hash;
+        }
+        ContentPackage.RequireId(candidate);
+        return candidate;
+    }
+
+    private static int ReadBigEndianInt32(byte[] buffer, int offset) =>
+        (buffer[offset] << 24) | (buffer[offset + 1] << 16) | (buffer[offset + 2] << 8) | buffer[offset + 3];
+}
+
+public static class CardDescriptionHelper
+{
+    private static readonly Regex PlaceholderPattern = new(@"\Aeff_(\d+)(?::(?:diff\(\)|inverseDiff\(\)))?\z", RegexOptions.CultureInvariant);
+
+    public static string VarName(int index) => "eff_" + index;
+
+    public static string BuildDefaultTemplate(CardDefinition card)
+    {
+        var lines = new List<string>(card.Effects.Count);
+        for (int i = 0; i < card.Effects.Count; i++)
+        {
+            var e = card.Effects[i];
+            string token = "{" + VarName(i) + ":diff()}";
+            string target = e.Target ?? "auto";
+            bool allEnemies = target == "all_enemies";
+            string body = e.Kind switch
+            {
+                "damage" => allEnemies ? $"对所有敌人造成{token}点伤害。" : $"造成{token}点伤害。",
+                "block" => $"获得{token}点[gold]格挡[/gold]。",
+                "draw" => $"抽{token}张牌。",
+                "energy" => $"获得{token}点能量。",
+                "strength" => $"获得{token}点[gold]力量[/gold]。",
+                "weak" => allEnemies ? $"给予所有敌人{token}层[gold]虚弱[/gold]。" : $"给予{token}层[gold]虚弱[/gold]。",
+                "vulnerable" => allEnemies ? $"给予所有敌人{token}层[gold]易伤[/gold]。" : $"给予{token}层[gold]易伤[/gold]。",
+                _ => throw new ArgumentException("Unsupported effect: " + e.Kind)
+            };
+            string prefix = FormatConditionPrefix(e.Condition);
+            lines.Add(prefix + body);
+        }
+        return string.Join("\n", lines);
+    }
+
+    public static string EffectiveTemplate(CardDefinition card) =>
+        string.IsNullOrWhiteSpace(card.DescriptionTemplate)
+            ? BuildDefaultTemplate(card)
+            : card.DescriptionTemplate.Trim();
+
+    public static void ValidateTemplate(CardDefinition card, string template)
+    {
+        if (template.Length > 512)
+            throw new ArgumentException("自定义描述模板不能超过 512 个字符。");
+        int i = 0;
+        while (i < template.Length)
+        {
+            char ch = template[i];
+            if (ch == '}')
+                throw new ArgumentException("描述模板包含未匹配的 '}'。");
+            if (ch == '{')
+            {
+                int close = template.IndexOf('}', i + 1);
+                if (close < 0)
+                    throw new ArgumentException("描述模板包含未闭合的 '{'。");
+                string token = template.Substring(i + 1, close - i - 1);
+                if (token.Contains('{'))
+                    throw new ArgumentException("描述模板不支持嵌套花括号。");
+                var match = PlaceholderPattern.Match(token);
+                if (!match.Success)
+                    throw new ArgumentException("描述模板包含不支持的占位符：{" + token + "}。仅允许 {eff_0}、{eff_0:diff()} 或 {eff_0:inverseDiff()}。");
+                if (!int.TryParse(match.Groups[1].Value, out int index) || index < 0 || index >= card.Effects.Count)
+                    throw new ArgumentException($"描述模板占位符 eff_{match.Groups[1].Value} 超出当前效果数量（0–{card.Effects.Count - 1}）。");
+                i = close + 1;
+                continue;
+            }
+            i++;
+        }
+    }
+
+    public static string RenderStaticPreview(CardDefinition card, bool upgraded, int strengthBonus = 0, int dexterityBonus = 0, bool stripRichTags = true)
+    {
+        string template = EffectiveTemplate(card);
+        ValidateTemplate(card, template);
+        var sb = new StringBuilder(template.Length);
+        int i = 0;
+        while (i < template.Length)
+        {
+            if (template[i] == '{')
+            {
+                int close = template.IndexOf('}', i + 1);
+                string token = template.Substring(i + 1, close - i - 1);
+                var match = PlaceholderPattern.Match(token);
+                int index = int.Parse(match.Groups[1].Value);
+                var e = card.Effects[index];
+                int value = upgraded ? e.UpgradedAmount : e.Amount;
+                if (e.Kind == "damage") value = Math.Max(0, value + strengthBonus);
+                else if (e.Kind == "block") value = Math.Max(0, value + dexterityBonus);
+                sb.Append(value);
+                i = close + 1;
+            }
+            else
+            {
+                sb.Append(template[i]);
+                i++;
+            }
+        }
+        string rendered = sb.ToString();
+        return stripRichTags ? rendered.Replace("[gold]", "").Replace("[/gold]", "") : rendered;
+    }
+
+    private static string FormatConditionPrefix(EffectCondition? condition)
+    {
+        if (condition == null || condition.Kind == "always") return "";
+        return condition.Kind switch
+        {
+            "hp_percent_at_most" => $"生命≤{condition.Value}%时，",
+            "has_block" => $"格挡≥{condition.Value}时，",
+            "hand_count_at_least" => $"手牌≥{condition.Value}张时，",
+            "is_upgraded" => "升级后：",
+            _ => ""
+        };
+    }
+}
+
+public sealed class AssetEntryDefinition
+{
+    public string AssetId { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string Usage { get; set; } = "card";
+    public string Sha256 { get; set; } = "";
+}
+
 public sealed class CardDefinition
 {
     public string CardId { get; set; } = "";
@@ -354,6 +637,8 @@ public sealed class CardDefinition
     public string Rarity { get; set; } = "Common";
     public List<string> Keywords { get; set; } = new();
     public List<EffectDefinition> Effects { get; set; } = new();
+    public string? DescriptionTemplate { get; set; }
+    public string? CustomArtAssetId { get; set; }
 }
 
 // References carry type information without changing legacy CardIdentity.
@@ -381,6 +666,7 @@ public sealed class RelicDefinition
     public string Pool { get; set; } = "SharedRelicPool";
     public bool AllowInShops { get; set; } = true;
     public List<RelicRuleDefinition> Rules { get; set; } = new();
+    public string? CustomArtAssetId { get; set; }
 }
 
 public sealed class RelicRuleDefinition
@@ -398,6 +684,7 @@ public sealed class EventDefinition
     public List<int> Acts { get; set; } = new() { 1, 2, 3 };
     public string InitialPageId { get; set; } = "start";
     public List<EventPageDefinition> Pages { get; set; } = new();
+    public string? CustomArtAssetId { get; set; }
 }
 
 public sealed class EventPageDefinition
@@ -419,12 +706,21 @@ public sealed class EventOptionDefinition
     public List<ContentAction> Effects { get; set; } = new();
 }
 
+public sealed class EffectCondition
+{
+    public string Kind { get; set; } = "always";
+    public int Value { get; set; } = 0;
+}
+
 public sealed class EffectDefinition
 {
     public string Kind { get; set; } = "damage";
     public int Amount { get; set; } = 6;
     public int UpgradedAmount { get; set; } = 9;
+    public string Target { get; set; } = "auto";
+    public EffectCondition? Condition { get; set; }
 }
+
 public sealed class CharacterDefinition
 {
     public string CharacterId { get; set; } = "";
@@ -438,6 +734,7 @@ public sealed class CharacterDefinition
     public List<StartingCardDefinition> StartingDeck { get; set; } = new();
     public List<string> StartingRelics { get; set; } = new();
 }
+
 public sealed class StartingCardDefinition
 {
     public string CardId { get; set; } = "";

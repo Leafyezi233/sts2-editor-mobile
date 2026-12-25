@@ -259,10 +259,18 @@ static HashSet<string> Verify(ContentPackage p, byte[] data, HashSet<string> tem
     using var asm = AssemblyDefinition.ReadAssembly(buf);
     Check(asm.Name.Name == id && asm.MainModule.Name == id + ".dll", "Invalid assembly name.");
     Check(CheckReferences(asm.MainModule).SetEquals(templateRefs), "Export changes the runtime assembly references.");
-    Check(asm.MainModule.Resources.Count == 1 &&
-        asm.MainModule.Resources[0] is EmbeddedResource && asm.MainModule.Resources[0].Name == "content.json",
-        "Unexpected DLL resources.");
-    var embedded = (EmbeddedResource)asm.MainModule.Resources[0];
+    var embeddedResources = asm.MainModule.Resources.OfType<EmbeddedResource>().ToDictionary(r => r.Name, StringComparer.Ordinal);
+    var expectedResources = new HashSet<string>(StringComparer.Ordinal) { "content.json" };
+    foreach (var asset in p.Assets) expectedResources.Add("assets/" + asset.FileName);
+    Check(asm.MainModule.Resources.Count == embeddedResources.Count && embeddedResources.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(expectedResources),
+        "Unexpected DLL resources; only content.json and declared assets/*.png are allowed.");
+    foreach (var asset in p.Assets)
+    {
+        var assetBytes = embeddedResources["assets/" + asset.FileName].GetResourceData();
+        PngAssetGuard.ValidatePngBytes(assetBytes, out _, out _);
+        Check(PngAssetGuard.ComputeSha256Hex(assetBytes) == asset.Sha256, "Embedded asset SHA256 mismatch: " + asset.FileName);
+    }
+    var embedded = embeddedResources["content.json"];
     var restored = JsonSerializer.Deserialize<ContentPackage>(embedded.GetResourceData())!;
     side.Validate();
     restored.Validate();

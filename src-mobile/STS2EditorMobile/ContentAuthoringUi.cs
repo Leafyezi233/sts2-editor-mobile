@@ -75,7 +75,7 @@ internal static class ContentAuthoringUi
         using var input = typeof(ContentAuthoringUi).Assembly.GetManifestResourceStream("content-template.dll")
             ?? throw new InvalidDataException("缺少独立运行时模板。请重新安装完整编辑器。");
         using var template = new MemoryStream(); input.CopyTo(template);
-        return PackageExporter.BuildModZip(snapshot, template.ToArray());
+        return PackageExporter.BuildModZip(snapshot, template.ToArray(), ContentAssetPickerUi.AssetsDirectory());
     }
     internal static string ExportNotice(string path) =>
         "草稿已保存，独立 MOD 已导出：" + path + "\n解压到启动器支持的 mods 目录，启用作品并重启；无需编辑器。此处不会安装或系统分享文件。";

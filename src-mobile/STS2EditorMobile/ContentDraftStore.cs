@@ -38,7 +38,7 @@ internal sealed class ContentDraftStore
             var id = "pack_" + Guid.NewGuid().ToString("N");
             if (!Exists(DraftDirectory(id)))
                 return new ContentDraftSession(this, new ContentPackage
-                    { SchemaVersion = 3, PackageId = id, Name = "新建内容包" }, null);
+                    { SchemaVersion = ContentPackage.CurrentSchemaVersion, PackageId = id, Name = "新建内容包" }, null);
         }
     }
 
@@ -199,7 +199,7 @@ internal sealed class ContentDraftStore
     private static void Validate(ContentPackage package, bool allowEmpty)
     {
         ContentPackage.RequireId(package.PackageId);
-        if (allowEmpty && package.SchemaVersion == 3 &&
+        if (allowEmpty && package.SchemaVersion is 3 or 4 &&
             package.Cards?.Count == 0 && package.Relics?.Count == 0 &&
             package.Events?.Count == 0 && package.Characters?.Count == 0)
         {

@@ -9,5 +9,6 @@
     <Compile Include="../../src-mobile/STS2EditorMobile/Content*Ui.cs;../../src-mobile/STS2EditorMobile/EditorNavigationUi.cs;../../src-mobile/STS2EditorMobile/AdditionalContentUi.cs;../../src-mobile/STS2EditorMobile/ContentUiLayout.cs;../../src-mobile/STS2EditorMobile/ContentDraftStore.cs;../../src-mobile/STS2EditorMobile/ContentAgent.cs;../../src-mobile/STS2EditorMobile/EventExample.cs" />
     <ProjectReference Include="../../src-mobile/ContentExport/ContentExport.csproj" />
     <EmbeddedResource Include="Fixture/bin/$(Configuration)/net9.0/Fixture.dll" LogicalName="content-template.dll" />
+      <Reference Include="Mono.Cecil"><HintPath>../../tools/Mono.Cecil.0.11.6/lib/netstandard2.0/Mono.Cecil.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

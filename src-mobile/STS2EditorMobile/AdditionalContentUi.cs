@@ -62,6 +62,7 @@ internal static class AdditionalContentUi
         ContentPackage Candidate()
         {
             var result=session.Snapshot(); result.Name=packageName.Text;
+            result.SchemaVersion=ContentPackage.CurrentSchemaVersion;
             return result;
         }
         ContentPackage Read() => currentForm==null ? Candidate() : currentForm();
@@ -179,6 +180,7 @@ internal static class AdditionalContentUi
             var desc=Narrative(editor,"描述（请与规则保持一致）",original.Description);var flavor=Narrative(editor,"风味文字",original.Flavor);
             string[] rarities={"Common","Uncommon","Rare"};var rarity=Choice(editor,"稀有度",original.Rarity,rarities);
             var shops=Check(editor,"可在商店出现",original.AllowInShops);
+            var relicArt=ContentAssetPickerUi.AddPickerSection(layer,editor,"自定义遗物图标（可选 PNG）","relic",original.CustomArtAssetId,package.Assets);
             var rules=new List<Func<RelicRuleDefinition>>();var rulesBox=new VBoxContainer();editor.AddChild(rulesBox);
             void Rule(RelicRuleDefinition definition)
             {
@@ -194,8 +196,10 @@ internal static class AdditionalContentUi
             foreach(var r in original.Rules)Rule(r);
             Button(editor,"添加规则",()=>{if(rules.Count<16)Rule(new RelicRuleDefinition());});
             Form("遗物",index<0,()=>{
-                var candidate=Candidate();var relic=new RelicDefinition { RelicId=index<0?id.Text:original.RelicId,Title=title.Text,Description=desc.Text,Flavor=flavor.Text,Rarity=rarities[rarity.Selected],AllowInShops=shops.ButtonPressed,Rules=rules.Select(r=>r()).ToList() };
-                if(index<0)candidate.Relics.Add(relic);else candidate.Relics[index]=relic;return candidate;
+                var candidate=Candidate();var relic=new RelicDefinition { RelicId=index<0?id.Text:original.RelicId,Title=title.Text,Description=desc.Text,Flavor=flavor.Text,Rarity=rarities[rarity.Selected],AllowInShops=shops.ButtonPressed,Rules=rules.Select(r=>r()).ToList(),CustomArtAssetId=relicArt.AssetId };
+                if(index<0)candidate.Relics.Add(relic);else candidate.Relics[index]=relic;
+                ContentAssetPickerUi.ApplyToPackage(candidate,relicArt);
+                return candidate;
             });
         }
         void EditEvent(int index)
@@ -207,6 +211,7 @@ internal static class AdditionalContentUi
             var id=Text(editor,index<0?"事件 ID（保存后固定）":"事件 ID（已保存，不可修改）",original.EventId);
             id.Editable=index<0;
             var title=Text(editor,"名称",original.Title);
+            var eventArt=ContentAssetPickerUi.AddPickerSection(layer,editor,"自定义事件插图（可选 PNG）","event",original.CustomArtAssetId,package.Assets);
             Label(editor,index<0?"已填入双路线示例，可直接保存或逐项改写。":"编辑已保存事件；修改页面 ID 时，也要更新起始页和指向它的跳转。");
             var start=Text(editor,"起始页面 ID",original.InitialPageId);
             var acts=Enumerable.Range(1,3).Select(a=>Check(editor,"允许章节 "+a,original.Acts.Contains(a))).ToArray();
@@ -234,8 +239,10 @@ internal static class AdditionalContentUi
             foreach(var p in original.Pages)Page(p);
             Button(editor,"添加页面",()=>{if(pages.Count<32)Page(new EventPageDefinition { PageId="page_"+Guid.NewGuid().ToString("N")[..6] });});
             Form("事件",index<0,()=>{
-                var candidate=Candidate();var ev=new EventDefinition { EventId=index<0?id.Text:original.EventId,Title=title.Text,InitialPageId=start.Text,Acts=Enumerable.Range(1,3).Where(a=>acts[a-1].ButtonPressed).ToList(),Pages=pages.Select(p=>p()).ToList() };
-                if(index<0)candidate.Events.Add(ev);else candidate.Events[index]=ev;return candidate;
+                var candidate=Candidate();var ev=new EventDefinition { EventId=index<0?id.Text:original.EventId,Title=title.Text,InitialPageId=start.Text,Acts=Enumerable.Range(1,3).Where(a=>acts[a-1].ButtonPressed).ToList(),Pages=pages.Select(p=>p()).ToList(),CustomArtAssetId=eventArt.AssetId };
+                if(index<0)candidate.Events.Add(ev);else candidate.Events[index]=ev;
+                ContentAssetPickerUi.ApplyToPackage(candidate,eventArt);
+                return candidate;
             });
         }
         void ItemButton(VBoxContainer list,string kind,string title,string id,Action open)
@@ -254,7 +261,7 @@ internal static class AdditionalContentUi
         }
         void Refresh()
         {
-            summary.Text=$"已存：{package.Events.Count} 事件 · {package.Characters.Count} 角色 · {package.Relics.Count} 遗物 · {package.Cards.Count} 卡牌";
+            summary.Text=$"已存：{package.Events.Count} 事件 · {package.Characters.Count} 角色 · {package.Relics.Count} 遗物 · {package.Cards.Count} 卡牌 · {package.Assets.Count} 素材";
             Clear(characterList);Clear(relicList);Clear(eventList);Clear(cardList);
             Button(eventList,"新建双路线事件",()=>ChangeItem(()=>EditEvent(-1))).Name="new_event";
             for(int i=0;i<package.Events.Count;i++){int n=i;var e=package.Events[n];ItemButton(eventList,"event",e.Title,e.EventId,()=>ChangeItem(()=>EditEvent(n)));}

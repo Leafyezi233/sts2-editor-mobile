@@ -38,6 +38,7 @@ public partial class Smoke : Node
             Check(CatalogButton("content_projects").FocusMode == Control.FocusModeEnum.None, "Hub leaked catalog focus");
             if (Phase == "seed") await Seed();
             else if (Phase == "reopen") await Reopen();
+            else if (Phase == "phase1_mobile") await Phase1Mobile();
             else throw new InvalidOperationException("Unexpected test phase " + Phase);
             if (Phase == "reopen") await Press("返回");
             await Press("返回");
@@ -418,4 +419,103 @@ public partial class Smoke : Node
     {
         if (!ok) throw new InvalidOperationException(reason);
     }
+
+    private async Task Phase1Mobile()
+    {
+        // Prepare real valid PNG + 2 invalid files in user://sts2-content-editor/assets/
+        string assetsDir = ContentAssetPickerUi.AssetsDirectory();
+        var img = Godot.Image.CreateEmpty(64, 64, false, Godot.Image.Format.Rgba8);
+        img.Fill(new Color(0.2f, 0.7f, 0.9f, 1.0f));
+        byte[] validPng = img.SavePngToBuffer();
+        string validSha = PngAssetGuard.ComputeSha256Hex(validPng);
+        File.WriteAllBytes(Path.Combine(assetsDir, "smoke_sword.png"), validPng);
+        File.WriteAllBytes(Path.Combine(assetsDir, "BadUpper.PNG"), validPng);
+        File.WriteAllBytes(Path.Combine(assetsDir, "corrupt.png"), new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 });
+
+        await Press("新建内容包 · 事件 / 角色 / 遗物 / 卡牌");
+        Field("包名").Text = "Phase1 Mobile UI Pack";
+        await Press("新建卡牌");
+        Field("卡 ID（首次保存后固定）").Text = "mobile_aoe_card";
+        Field("卡名").Text = "风暴斩";
+
+        // PR-1: Live description preview exists & shows base + upgraded
+        var preview = Descendants(Top()).OfType<Label>().Single(l => l.Name == "card_description_preview");
+        Check(preview.Text.Contains("基础：") && preview.Text.Contains("升级后：") && preview.Text.Contains("伤害"),
+            "PR-1 live preview missing base/upgraded text: " + preview.Text);
+
+        // PR-2: Add a 2nd effect, verify 2 cards, reorder up/down, verify zero horizontal clipping
+        var effectsList = Descendants(Top()).OfType<VBoxContainer>().Single(v => v.Name == "card_effects_list");
+        Check(effectsList.GetChildCount() == 1, "Expected 1 initial effect card");
+        await Press("添加效果");
+        Check(effectsList.GetChildCount() == 2, "Adding effect did not create 2nd card");
+
+        // Set 1st effect target = all_enemies (index 2) and 2nd effect condition = has_block (index 2)
+        var card1Opts = Descendants(effectsList.GetChild(0)).OfType<OptionButton>().ToList();
+        Check(card1Opts.Count == 3, "Effect card 1 should have 3 OptionButtons (kind/target/condition), got " + card1Opts.Count);
+        card1Opts[1].Select(2);
+        card1Opts[1].EmitSignal(OptionButton.SignalName.ItemSelected, 2);
+        await Settle();
+        Check(preview.Text.Contains("对所有敌人造成"), "PR-2 AOE target did not update live preview: " + preview.Text);
+
+        var card2Opts = Descendants(effectsList.GetChild(1)).OfType<OptionButton>().ToList();
+        card2Opts[0].Select(1); // block
+        card2Opts[0].EmitSignal(OptionButton.SignalName.ItemSelected, 1);
+        card2Opts[2].Select(2); // has_block
+        card2Opts[2].EmitSignal(OptionButton.SignalName.ItemSelected, 2);
+        await Settle();
+        Check(preview.Text.Contains("格挡≥1时"), "PR-2 condition did not update live preview: " + preview.Text);
+
+        // Verify all compact buttons inside effects list fit within viewport width (no horizontal overflow!)
+        foreach (var btn in Descendants(effectsList).OfType<Button>())
+        {
+            var rect = btn.GetGlobalRect();
+            Check(rect.Size.X > 0 && rect.End.X <= Width + 1, $"PR-2 effect button '{btn.Text}' overflowed width {Width}: {rect}");
+        }
+
+        // Click 下移 on effect #1 (moves AOE damage to #2, block+condition to #1)
+        var moveDown1 = Descendants(effectsList.GetChild(0)).OfType<Button>().Single(b => b.Text == "下移");
+        await Press(moveDown1);
+        Check(preview.Text.IndexOf("格挡≥1时") < preview.Text.IndexOf("对所有敌人造成"),
+            "PR-2 reorder down did not swap effect order in preview: " + preview.Text);
+
+        // PR-1: Test 填入自动模板 -> 恢复自动生成
+        await Press("填入自动模板");
+        var tplEdit = Descendants(Top()).OfType<TextEdit>().Single(t => t.Name == "card_description_template");
+        Check(tplEdit.Text.Contains("{eff_0:diff()}") && tplEdit.Text.Contains("{eff_1:diff()}"),
+            "PR-1 auto template fill failed: " + tplEdit.Text);
+
+        // PR-3: Open mobile PNG picker, verify valid thumbnail & skipped invalid files notice, pick smoke_sword.png
+        await Press("选择本地 PNG");
+        Check(Top().Name == "AssetPickerScreen", "PR-3 did not open AssetPickerScreen");
+        var pickerList = Descendants(Top()).OfType<VBoxContainer>().Single(v => v.Name == "asset_picker_list");
+        var thumbs = Descendants(pickerList).OfType<TextureRect>().ToList();
+        Check(thumbs.Count == 1 && thumbs[0].Texture != null, "PR-3 picker should show exactly 1 valid PNG thumbnail, got " + thumbs.Count);
+        Check(Labels().Any(l => l.Text.Contains("已发现 1 个可用素材") && l.Text.Contains("已跳过")),
+            "PR-3 picker notice did not report 1 valid + skipped invalid files");
+        await Press("选择此素材");
+        var cardPreview = Descendants(Top()).OfType<TextureRect>().Single(t => t.Name == "asset_preview_card");
+        Check(cardPreview.Visible && cardPreview.Texture != null, "PR-3 selected card art preview did not appear");
+
+        // Save and export standalone Mod ZIP with embedded PNG!
+        await Press("保存并导出独立 MOD ZIP");
+        var exportedNotice = Labels().FirstOrDefault(l => l.Text.Contains("独立 MOD 已导出："));
+        Check(exportedNotice != null, "PR-3 export did not succeed: " + string.Join(" | ", Labels().Select(l => l.Text).Take(5)));
+
+        // Verify exported ZIP contains DLL with embedded assets/smoke_sword.png matching SHA256
+        string zipPath = exportedNotice.Text.Split("独立 MOD 已导出：", 2)[1].Split('\n', 2)[0].Trim();
+        Check(File.Exists(zipPath), "Exported ZIP missing at " + zipPath);
+        using var zip = ZipFile.OpenRead(zipPath);
+        var dllEntry = zip.Entries.Single(e => e.FullName.EndsWith(".dll"));
+        using var dllMs = new MemoryStream();
+        using (var s = dllEntry.Open()) s.CopyTo(dllMs);
+        dllMs.Position = 0;
+        using var asm = Mono.Cecil.AssemblyDefinition.ReadAssembly(dllMs);
+        var pngRes = asm.MainModule.Resources.OfType<Mono.Cecil.EmbeddedResource>().Single(r => r.Name == "assets/smoke_sword.png");
+        Check(PngAssetGuard.ComputeSha256Hex(pngRes.GetResourceData()) == validSha, "Exported DLL embedded PNG SHA256 mismatch!");
+
+        // Clean return to hub
+        await Press("返回内容包");
+        await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
+    }
+
 }
