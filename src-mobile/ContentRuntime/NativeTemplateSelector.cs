@@ -13,6 +13,7 @@ internal static class NativeTemplateSelector
     const string CharacterNamespace = "MegaCrit.Sts2.Core.Models.Characters.";
     const string CardPoolNamespace = "MegaCrit.Sts2.Core.Models.CardPools.";
     const string SharedRelicPool = "MegaCrit.Sts2.Core.Models.RelicPools.SharedRelicPool";
+    const string SharedPotionPool = "MegaCrit.Sts2.Core.Models.PotionPools.SharedPotionPool";
 
     static bool IsCharacterTemplate(string name) => name is "Ironclad" or "Silent" or "Defect" or "Regent" or "Necrobinder";
 
@@ -35,6 +36,9 @@ internal static class NativeTemplateSelector
 
     internal static bool IsSharedRelicPool(Assembly game, object? candidate) =>
         candidate != null && candidate.GetType() == ExactType(game, SharedRelicPool);
+
+    internal static bool IsSharedPotionPool(Assembly game, object? candidate) =>
+        candidate != null && candidate.GetType() == ExactType(game, SharedPotionPool);
 
     internal static bool SameRuntimePoolType(object assigned, object candidate) => assigned.GetType() == candidate.GetType();
 

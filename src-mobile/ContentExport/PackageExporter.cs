@@ -47,7 +47,7 @@ public static class PackageExporter
                 affects_gameplay = true, min_game_version = "0.114.0"
             }));
             Add("content.json", JsonSerializer.SerializeToUtf8Bytes(package, new JsonSerializerOptions { WriteIndented = true }));
-            Add("README.txt", Encoding.UTF8.GetBytes("Extract this folder into the game's mods directory. Enable it and restart the game. Editor is not required. Targets v0.114.0; single-player experimental content. The minimum version is not a compatibility guarantee for other game patches. Keep package/card/relic/event/character IDs unchanged for existing saves. Schema 4 packages support dynamic card descriptions, targets, conditions, and optional embedded PNG assets; old exported DLLs are not updated automatically. Items without custom art use built-in placeholder visuals. Do not uninstall content used by an active save. Android compatibility requires validation with your launcher."));
+            Add("README.txt", Encoding.UTF8.GetBytes("Extract this folder into the game's mods directory. Enable it and restart the game. Editor is not required. Targets v0.114.0; single-player experimental content. The minimum version is not a compatibility guarantee for other game patches. Keep package/card/relic/event/character/potion IDs unchanged for existing saves. Schema 6 packages support custom cards, enhanced relics, weighted random events, characters, custom potions, dynamic descriptions, and optional embedded PNG assets; old exported DLLs are not updated automatically. Items without custom art use built-in placeholder visuals. Do not uninstall content used by an active save. Android compatibility requires validation with your launcher."));
         }
         return output.ToArray();
     }
@@ -124,6 +124,8 @@ public static class PackageExporter
             Emit("DefinedRelic", "Relics", relic.RelicId, TypedName("relic", relic.RelicId));
         foreach (var ev in package.Events.OrderBy(e => e.EventId, StringComparer.Ordinal))
             Emit("DefinedEvent", "Events", ev.EventId, TypedName("event", ev.EventId));
+        foreach (var potion in package.Potions.OrderBy(p => p.PotionId, StringComparer.Ordinal))
+            Emit("DefinedPotion", "Potions", potion.PotionId, TypedName("potion", potion.PotionId));
         foreach (var character in package.Characters.OrderBy(c => c.CharacterId, StringComparer.Ordinal))
         {
             Emit("DefinedCharacter", "Characters", character.CharacterId, TypedName("character", character.CharacterId));

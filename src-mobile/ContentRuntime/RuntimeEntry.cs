@@ -11,6 +11,7 @@ public static class RuntimeEntry
     internal static readonly List<CardModel> Cards = new();
     internal static readonly List<RelicModel> Relics = new();
     internal static readonly List<EventModel> Events = new();
+    internal static readonly List<PotionModel> Potions = new();
     internal static readonly List<DefinedCharacter> Characters = new();
     internal static readonly List<DefinedCharacterPool> CharacterPools = new();
     internal static readonly Dictionary<ModelId, CardPoolModel> Pools = new();
@@ -26,7 +27,7 @@ public static class RuntimeEntry
         {
             // Constructors assign stable ModelIds; native InitIds runs only after the serialization cache is ready.
             foreach (var type in typeof(RuntimeEntry).Assembly.GetTypes().Where(t => !t.IsAbstract &&
-                (typeof(DefinedCard).IsAssignableFrom(t) || typeof(DefinedRelic).IsAssignableFrom(t) || typeof(DefinedEvent).IsAssignableFrom(t) || typeof(DefinedCharacter).IsAssignableFrom(t) || typeof(DefinedCharacterPool).IsAssignableFrom(t))).OrderBy(t => t.Name, StringComparer.Ordinal))
+                (typeof(DefinedCard).IsAssignableFrom(t) || typeof(DefinedRelic).IsAssignableFrom(t) || typeof(DefinedEvent).IsAssignableFrom(t) || typeof(DefinedPotion).IsAssignableFrom(t) || typeof(DefinedCharacter).IsAssignableFrom(t) || typeof(DefinedCharacterPool).IsAssignableFrom(t))).OrderBy(t => t.Name, StringComparer.Ordinal))
             {
                 ModelDb.Inject(type);
                 var model = ModelDb.GetById<AbstractModel>(ModelDb.GetId(type));
@@ -35,6 +36,7 @@ public static class RuntimeEntry
                     case DefinedCard c when !Cards.Contains(c): Cards.Add(c); break;
                     case DefinedRelic r when !Relics.Contains(r): Relics.Add(r); break;
                     case DefinedEvent e when !Events.Contains(e): Events.Add(e); break;
+                    case DefinedPotion p when !Potions.Contains(p): Potions.Add(p); break;
                     case DefinedCharacter c when !Characters.Contains(c): Characters.Add(c); break;
                     case DefinedCharacterPool p when !CharacterPools.Contains(p): CharacterPools.Add(p); break;
                 }
@@ -63,6 +65,9 @@ public static class RuntimeEntry
             LocManager.Instance.GetTable("relics")?.MergeWith(new Dictionary<string,string> {
                 [relic.Id.Entry + ".title"] = relic.Definition.Title, [relic.Id.Entry + ".description"] = relic.Definition.Description, [relic.Id.Entry + ".flavor"] = relic.Definition.Flavor });
         foreach (var ev in Events.Cast<DefinedEvent>()) ev.MergeLocalization();
+        foreach (var potion in Potions.Cast<DefinedPotion>())
+            LocManager.Instance.GetTable("potions")?.MergeWith(new Dictionary<string,string> {
+                [potion.Id.Entry + ".title"] = potion.Definition.Title, [potion.Id.Entry + ".description"] = potion.Definition.Description });
         foreach (var character in Characters) character.MergeLocalization();
     }
 }

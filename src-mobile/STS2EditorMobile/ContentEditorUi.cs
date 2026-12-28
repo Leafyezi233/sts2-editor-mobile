@@ -54,6 +54,11 @@ internal static class ContentEditorUi
         bool wrote = false;
 
         Label("自建卡牌 · 所属作品：" + package.Name + " [" + package.PackageId + "]。普通补丁不在这个编辑器里。");
+        VBoxContainer presetSection = null;
+        if (selected < 0)
+        {
+            presetSection = ContentUiLayout.Section(box, "快捷卡牌预设（一键套用后可自由微调）");
+        }
         var cardId = Text("卡 ID（首次保存后固定）", "card_" + Guid.NewGuid().ToString("N")[..8]);
         cardId.Editable = selected < 0;
         var title = Text("卡名", "新卡");
@@ -385,6 +390,41 @@ internal static class ContentEditorUi
         }
 
         if (selected >= 0) Show(selected); else RefreshOwners();
+        void ApplyPreset(string presetTitle, int baseCost, int? upgCost, string cardType, string cardRarity, List<EffectDefinition> effects)
+        {
+            title.Text = presetTitle;
+            cost.Value = baseCost;
+            upgradeCost.Value = upgCost ?? -1;
+            type.Select(Math.Max(0, Array.IndexOf(types, cardType)));
+            rarity.Select(Math.Max(0, Array.IndexOf(rarities, cardRarity)));
+            descriptionTemplate.Text = "";
+            effectModels.Clear();
+            effectModels.AddRange(effects);
+            RebuildEffects();
+        }
+        if (presetSection != null)
+        {
+            var b1 = ContentUiLayout.ActionButton("预设：群攻 + 全体易伤（2费）", () => ApplyPreset("震荡横扫", 2, 2, "Attack", "Uncommon", new() {
+                new() { Kind = "damage", Amount = 10, UpgradedAmount = 14, Target = "all_enemies" },
+                new() { Kind = "vulnerable", Amount = 2, UpgradedAmount = 3, Target = "all_enemies" }
+            }));
+            b1.Name = "card_preset_aoe_vuln";
+            presetSection.AddChild(b1);
+
+            var b2 = ContentUiLayout.ActionButton("预设：格挡 + 抽牌（1费）", () => ApplyPreset("稳健步伐", 1, 1, "Skill", "Common", new() {
+                new() { Kind = "block", Amount = 8, UpgradedAmount = 11, Target = "self" },
+                new() { Kind = "draw", Amount = 1, UpgradedAmount = 2, Target = "self" }
+            }));
+            b2.Name = "card_preset_block_draw";
+            presetSection.AddChild(b2);
+
+            var b3 = ContentUiLayout.ActionButton("预设：残血爆发（1费，半血加伤）", () => ApplyPreset("背水一击", 1, 1, "Attack", "Rare", new() {
+                new() { Kind = "damage", Amount = 8, UpgradedAmount = 12, Target = "single_enemy" },
+                new() { Kind = "damage", Amount = 10, UpgradedAmount = 14, Target = "single_enemy", Condition = new EffectCondition { Kind = "hp_percent_at_most", Value = 50 } }
+            }));
+            b3.Name = "card_preset_low_hp";
+            presetSection.AddChild(b3);
+        }
         var initialForm = ContentAgent.Fingerprint(Capture());
         bool Dirty()
         {
@@ -433,6 +473,35 @@ internal static class ContentEditorUi
                 status.Text = "提案已应用于当前表单；请检查后保存。";
             });
         }));
+        if (selected >= 0)
+        {
+            var dupBtn = Button("复制此卡牌为新卡", () => Guard(() =>
+            {
+                selected = -1;
+                cardId.Editable = true;
+                cardId.Text = "card_" + Guid.NewGuid().ToString("N")[..8];
+                title.Text = title.Text + "（副本）";
+                status.Text = "已生成卡牌副本，修改后点击保存即可新增。";
+            }));
+            dupBtn.Name = "duplicate_card";
+            var delBtn = Button("删除此卡牌", () =>
+            {
+                string targetTitle = title.Text;
+                ContentAuthoringUi.Confirm(layer, $"确认删除卡牌「{targetTitle}」？若角色初始卡组或事件奖励仍引用它，将自动拦截。", "确认删除", () => Guard(() =>
+                {
+                    var candidate = ContentAgent.Clone(package);
+                    candidate.SchemaVersion = ContentPackage.CurrentSchemaVersion;
+                    candidate.Cards.RemoveAt(selected);
+                    candidate.Validate();
+                    session.Save(candidate);
+                    wrote = true;
+                    ContentUiLayout.HideSoftKeyboard();
+                    layer.QueueFree();
+                    closed(true);
+                }));
+            });
+            delBtn.Name = "delete_card";
+        }
         Button("返回内容包", () => close());
     }
 }

@@ -11,7 +11,7 @@ namespace STS2EditorMobile.Content;
 // Pure data contract: deliberately independent of Godot and game assemblies.
 public sealed class ContentPackage
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 6;
 
     public int SchemaVersion { get; set; } = 1;
     public string PackageId { get; set; } = "";
@@ -19,6 +19,7 @@ public sealed class ContentPackage
     public List<CardDefinition> Cards { get; set; } = new();
     public List<RelicDefinition> Relics { get; set; } = new();
     public List<EventDefinition> Events { get; set; } = new();
+    public List<PotionDefinition> Potions { get; set; } = new();
     public List<CharacterDefinition> Characters { get; set; } = new();
     public List<AssetEntryDefinition> Assets { get; set; } = new();
     public static readonly string[] BuiltInCharacters = { "Ironclad", "Silent", "Regent", "Necrobinder", "Defect" };
@@ -32,10 +33,10 @@ public sealed class ContentPackage
 
     public void Validate()
     {
-        if (SchemaVersion is not (1 or 2 or 3 or 4)) throw new ArgumentException("Unsupported content schema.");
+        if (SchemaVersion is not (1 or 2 or 3 or 4 or 5 or 6)) throw new ArgumentException("Unsupported content schema.");
         RequireId(PackageId);
         if (string.IsNullOrWhiteSpace(Name)) throw new ArgumentException("Package name is required.");
-        if (Cards == null || Relics == null || Events == null || Characters == null || Assets == null)
+        if (Cards == null || Relics == null || Events == null || Potions == null || Characters == null || Assets == null)
             throw new ArgumentException("Content collections cannot be null.");
         if (SchemaVersion == 1 && (Cards.Count < 1 || Relics.Count != 0 || Events.Count != 0))
             throw new ArgumentException("Schema 1 supports nonempty card-only packages. Migrate before adding content.");
@@ -43,10 +44,12 @@ public sealed class ContentPackage
             throw new ArgumentException("Custom characters require schema 3.");
         if (SchemaVersion < 4 && Assets.Count != 0)
             throw new ArgumentException("Custom assets require schema 4.");
+        if (SchemaVersion < 6 && Potions.Count != 0)
+            throw new ArgumentException("Custom potions require schema 6.");
         if (Characters.Count > 16) throw new ArgumentException("Maximum 16 characters per package.");
         if (Assets.Count > PngAssetGuard.MaxAssets) throw new ArgumentException("Maximum 128 custom assets per package.");
-        if (Cards.Count > 256 || Relics.Count > 256 || Events.Count > 128 ||
-            Cards.Count + Relics.Count + Events.Count + Characters.Count == 0)
+        if (Cards.Count > 256 || Relics.Count > 256 || Events.Count > 128 || Potions.Count > 128 ||
+            Cards.Count + Relics.Count + Events.Count + Potions.Count + Characters.Count == 0)
             throw new ArgumentException("A package needs content (max 256 cards, 256 relics, 128 events).");
 
         var assetsById = ValidateAssets();
@@ -118,7 +121,7 @@ public sealed class ContentPackage
                 throw new ArgumentException("Invalid asset filename (must match ^[a-z0-9][a-z0-9_-]{0,47}\\.png$): " + (asset.FileName ?? "(null)"));
             if (!files.Add(asset.FileName))
                 throw new ArgumentException("Duplicate asset filename: " + asset.FileName);
-            if (asset.Usage is not ("card" or "relic" or "event"))
+            if (asset.Usage is not ("card" or "relic" or "event" or "potion"))
                 throw new ArgumentException("Unsupported asset usage: " + (asset.Usage ?? "(null)"));
             if (!PngAssetGuard.IsValidSha256(asset.Sha256))
                 throw new ArgumentException("Invalid asset SHA256 (must be 64 lowercase hex chars) for " + asset.AssetId);
@@ -223,6 +226,29 @@ public sealed class ContentPackage
         }
     }
 
+    private static readonly string[] RelicCombatActionsV4 = { "block", "draw", "energy", "strength" };
+    private static readonly string[] RelicCombatActionsV5 = { "block", "draw", "energy", "strength", "dexterity", "damage_all", "weak_all", "vulnerable_all", "poison_all" };
+    private static readonly string[] RelicNonCombatActionsV4 = { "heal", "gold" };
+    private static readonly string[] RelicNonCombatActionsV5 = { "heal", "gold", "lose_hp", "grant_card", "grant_relic" };
+    private static readonly string[] RelicNonCombatActionsV6 = { "heal", "gold", "lose_hp", "gain_max_hp", "lose_max_hp", "grant_card", "grant_relic", "grant_potion" };
+
+    public static EventOutcomeDefinition PickOutcome(IReadOnlyList<EventOutcomeDefinition> outcomes, int roll)
+    {
+        if (outcomes == null || outcomes.Count == 0)
+            throw new ArgumentException("At least one outcome is required.");
+        int totalWeight = 0;
+        foreach (var o in outcomes) totalWeight += o.Weight;
+        if (totalWeight <= 0) throw new ArgumentException("Outcome weights must sum to > 0.");
+        int target = ((roll % totalWeight) + totalWeight) % totalWeight;
+        int acc = 0;
+        foreach (var o in outcomes)
+        {
+            acc += o.Weight;
+            if (target < acc) return o;
+        }
+        return outcomes[^1];
+    }
+
     private void ValidateAdditionalContent(Dictionary<string, AssetEntryDefinition> assetsById)
     {
         var relicIds = new HashSet<string>(StringComparer.Ordinal);
@@ -245,13 +271,77 @@ public sealed class ContentPackage
                     throw new ArgumentException("Unsupported relic trigger.");
                 if (rule.HealthPercentAtMost is < 1 or > 100)
                     throw new ArgumentException("Health threshold must be 1–100 or absent.");
+                if (rule.HealthPercentAtLeast != null || rule.TriggerEveryNTurns != null || rule.MaxTriggersPerCombat != null)
+                {
+                    if (SchemaVersion < 5)
+                        throw new ArgumentException("Advanced relic rule conditions require schema 5.");
+                }
+                if (rule.HealthPercentAtLeast is < 1 or > 100)
+                    throw new ArgumentException("Minimum health threshold must be 1–100 or absent.");
+                if (rule.HealthPercentAtLeast is int minPct && rule.HealthPercentAtMost is int maxPct && minPct > maxPct)
+                    throw new ArgumentException("HealthPercentAtLeast cannot exceed HealthPercentAtMost.");
+                if (rule.TriggerEveryNTurns != null)
+                {
+                    if (rule.Trigger != "turn_start")
+                        throw new ArgumentException("TriggerEveryNTurns is only supported on turn_start.");
+                    if (rule.TriggerEveryNTurns is < 2 or > 20)
+                        throw new ArgumentException("TriggerEveryNTurns must be 2–20.");
+                }
                 if (rule.OncePerCombat && rule.Trigger is not ("combat_start" or "turn_start"))
                     throw new ArgumentException("Per-combat limits require a combat trigger.");
+                if (rule.MaxTriggersPerCombat != null)
+                {
+                    if (rule.Trigger is not ("combat_start" or "turn_start"))
+                        throw new ArgumentException("MaxTriggersPerCombat requires a combat trigger.");
+                    if (rule.MaxTriggersPerCombat is < 1 or > 99)
+                        throw new ArgumentException("MaxTriggersPerCombat must be 1–99.");
+                }
                 bool combat = rule.Trigger is "combat_start" or "turn_start";
-                ValidateActions(rule.Effects, combat ? new[] { "block", "draw", "energy", "strength" } : new[] { "heal", "gold" }, false);
+                var allowed = SchemaVersion >= 6
+                    ? (combat ? RelicCombatActionsV5 : RelicNonCombatActionsV6)
+                    : (SchemaVersion >= 5
+                        ? (combat ? RelicCombatActionsV5 : RelicNonCombatActionsV5)
+                        : (combat ? RelicCombatActionsV4 : RelicNonCombatActionsV4));
+                ValidateActions(rule.Effects, allowed, false);
             }
         }
+        ValidatePotions(assetsById);
         ValidateEvents(assetsById);
+    }
+
+    private void ValidatePotions(Dictionary<string, AssetEntryDefinition> assetsById)
+    {
+        var potionIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var potion in Potions)
+        {
+            if (potion == null) throw new ArgumentException("Null potion.");
+            RequireId(potion.PotionId);
+            if (!potionIds.Add(potion.PotionId)) throw new ArgumentException("Duplicate potion ID: " + potion.PotionId);
+            if (string.IsNullOrWhiteSpace(potion.Title)) throw new ArgumentException("Potion title required.");
+            if (!new[] { "Common", "Uncommon", "Rare" }.Contains(potion.Rarity))
+                throw new ArgumentException("Unsupported potion rarity.");
+            if (!new[] { "CombatOnly", "AnyTime" }.Contains(potion.Usage))
+                throw new ArgumentException("Unsupported potion usage.");
+            if (!new[] { "Self", "AnyEnemy", "AllEnemies" }.Contains(potion.Target))
+                throw new ArgumentException("Unsupported potion target.");
+            if (potion.Usage == "AnyTime" && potion.Target != "Self")
+                throw new ArgumentException("AnyTime potions must target Self.");
+            if (potion.Pool != "SharedPotionPool")
+                throw new ArgumentException("Unsupported potion pool.");
+            ValidateCustomArtReference(potion.CustomArtAssetId, "potion", assetsById, "potion " + potion.PotionId);
+            if (potion.Effects == null || potion.Effects.Count is < 1 or > 16)
+                throw new ArgumentException("A potion needs 1–16 effects.");
+            string[] allowed = potion.Usage == "AnyTime"
+                ? new[] { "heal", "gold", "gain_max_hp" }
+                : potion.Target switch
+                {
+                    "Self" => new[] { "block", "draw", "energy", "strength", "dexterity", "heal", "gain_max_hp" },
+                    "AnyEnemy" => new[] { "damage", "weak", "vulnerable", "poison" },
+                    "AllEnemies" => new[] { "damage_all", "weak_all", "vulnerable_all", "poison_all" },
+                    _ => Array.Empty<string>()
+                };
+            ValidateActions(potion.Effects, allowed, false);
+        }
     }
 
     private void ValidateEvents(Dictionary<string, AssetEntryDefinition> assetsById)
@@ -260,7 +350,7 @@ public sealed class ContentPackage
         {
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
         };
-        string Value(string value) => value == null ? "（空值）" : System.Text.Json.JsonSerializer.Serialize(value, messageJson);
+        string Value(string? value) => value == null ? "（空值）" : System.Text.Json.JsonSerializer.Serialize(value, messageJson);
         static ArgumentException Error(string at, string problem) => new(at + "：" + problem);
         void Id(string at, string label, string value)
         {
@@ -269,6 +359,61 @@ public sealed class ContentPackage
             {
                 throw Error(at, label + " " + Value(value) + " 无效；请用 1–48 位小写英文字母、数字或下划线，以字母开头。");
             }
+        }
+
+        int ValidateEventEffects(string at, List<ContentAction>? effects, bool hadPriorReward, out bool hasReward)
+        {
+            hasReward = hadPriorReward;
+            if (effects == null || effects.Count > 32)
+                throw Error(at, $"效果数量为 {effects?.Count.ToString() ?? "空值"}，应为 0–32。");
+            int payment = 0;
+            int reward = hadPriorReward ? 1 : 0;
+            for (int i = 0; i < effects.Count; i++)
+            {
+                var action = effects[i];
+                string whereEffect = at + $" / 第 {i + 1} 个效果";
+                if (action == null) throw Error(whereEffect, "内容为空。");
+                string kind = action.Kind;
+                bool isV6EventAction = kind is "gain_max_hp" or "lose_max_hp" or "grant_potion";
+                if (isV6EventAction && SchemaVersion < 6)
+                    throw Error(whereEffect, "效果 " + Value(kind) + " 需要 Schema 6。");
+                if (kind is not ("gold" or "pay_gold" or "heal" or "lose_hp" or "gain_max_hp" or "lose_max_hp" or "grant_card" or "grant_relic" or "grant_potion"))
+                    throw Error(whereEffect, "不支持效果 " + Value(kind) + "。");
+                if (action.Amount is < 1 or > 999)
+                    throw Error(whereEffect, $"{kind} 的数值 {action.Amount} 无效，应为 1–999。");
+
+                if (kind is "grant_card" or "grant_relic" or "grant_potion")
+                {
+                    var reference = action.Content;
+                    if (reference == null) throw Error(whereEffect, kind + " 缺少内容引用。");
+                    if (reference.PackageId != PackageId)
+                        throw Error(whereEffect, "引用包 " + Value(reference.PackageId) + " 不属于当前包 " + Value(PackageId) +
+                            "；引用 ID：" + Value(reference.ContentId) + "。");
+                    Id(whereEffect, "引用内容 ID", reference.ContentId);
+                    string expected = kind == "grant_card" ? "card" : kind == "grant_relic" ? "relic" : "potion";
+                    if (reference.Kind != expected || action.Amount != 1)
+                        throw Error(whereEffect, $"引用 {Value(reference.ContentId)} 的类型 {Value(reference.Kind)} 或数量 {action.Amount} 无效；应为 {expected}，数量为 1。");
+                    bool found = expected switch
+                    {
+                        "card" => Cards.Any(c => c.CardId == reference.ContentId),
+                        "relic" => Relics.Any(r => r.RelicId == reference.ContentId),
+                        _ => Potions.Any(p => p != null && p.PotionId == reference.ContentId)
+                    };
+                    if (!found) throw Error(whereEffect, "当前包找不到引用 " + Value(reference.ContentId) + "（" + expected + "）。");
+                }
+                else if (action.Content != null)
+                    throw Error(whereEffect, kind + " 不接受内容引用 " + Value(action.Content.ContentId) + "。");
+
+                if (kind is "pay_gold" or "lose_hp" or "lose_max_hp")
+                {
+                    if (reward != 0)
+                        throw Error(whereEffect, $"代价 {kind} {action.Amount} 排在第 {reward} 个奖励之后；请把代价放在所有奖励前。");
+                    if (kind == "pay_gold") payment += action.Amount;
+                }
+                else if (reward == 0) reward = i + 1;
+            }
+            hasReward = reward != 0;
+            return payment;
         }
 
         var eventIds = new HashSet<string>(StringComparer.Ordinal);
@@ -311,70 +456,102 @@ public sealed class ContentPackage
                     if (string.IsNullOrWhiteSpace(option.Title)) throw Error(at, "请填写选项标题。");
                     if (option.RequiredGold is < 0 or > 9999)
                         throw Error(at, $"金币门槛 {option.RequiredGold} 无效，应为 0–9999。");
-                    if (option.EndEvent && !string.IsNullOrEmpty(option.NextPageId))
-                        throw Error(at, "已勾选结束事件，请清空跳转目标 " + Value(option.NextPageId) + "。");
-                    if (!option.EndEvent) Id(at, "跳转目标", option.NextPageId);
 
-                    if (option.Effects == null || option.Effects.Count > 32)
-                        throw Error(at, $"效果数量为 {option.Effects?.Count.ToString() ?? "空值"}，应为 0–32。");
-                    int payment = 0;
-                    int reward = 0;
-                    for (int i = 0; i < option.Effects.Count; i++)
+                    bool hasV5OptionFeatures = option.MinHp != 0 || option.MaxHpPercent != null ||
+                        !string.IsNullOrEmpty(option.RequiredRelicId) || (option.Outcomes != null && option.Outcomes.Count > 0);
+                    if (SchemaVersion < 5 && hasV5OptionFeatures)
+                        throw Error(at, "选项生命/遗物条件与概率分支需要 Schema 5。");
+                    if (option.MinHp is < 0 or > 999)
+                        throw Error(at, $"最低生命要求 {option.MinHp} 无效，应为 0–999。");
+                    if (option.MaxHpPercent is < 1 or > 100)
+                        throw Error(at, $"生命百分比上限 {option.MaxHpPercent} 无效，应为 1–100。");
+                    if (!string.IsNullOrEmpty(option.RequiredRelicId))
                     {
-                        var action = option.Effects[i];
-                        string whereEffect = at + $" / 第 {i + 1} 个效果";
-                        if (action == null) throw Error(whereEffect, "内容为空。");
-                        string kind = action.Kind;
-                        if (kind is not ("gold" or "pay_gold" or "heal" or "lose_hp" or "grant_card" or "grant_relic"))
-                            throw Error(whereEffect, "不支持效果 " + Value(kind) + "。");
-                        if (action.Amount is < 1 or > 999)
-                            throw Error(whereEffect, $"{kind} 的数值 {action.Amount} 无效，应为 1–999。");
-
-                        if (kind is "grant_card" or "grant_relic")
-                        {
-                            var reference = action.Content;
-                            if (reference == null) throw Error(whereEffect, kind + " 缺少内容引用。");
-                            if (reference.PackageId != PackageId)
-                                throw Error(whereEffect, "引用包 " + Value(reference.PackageId) + " 不属于当前包 " + Value(PackageId) +
-                                    "；引用 ID：" + Value(reference.ContentId) + "。");
-                            Id(whereEffect, "引用内容 ID", reference.ContentId);
-                            string expected = kind == "grant_card" ? "card" : "relic";
-                            if (reference.Kind != expected || action.Amount != 1)
-                                throw Error(whereEffect, $"引用 {Value(reference.ContentId)} 的类型 {Value(reference.Kind)} 或数量 {action.Amount} 无效；应为 {expected}，数量为 1。");
-                            bool found = expected == "card"
-                                ? Cards.Any(c => c.CardId == reference.ContentId)
-                                : Relics.Any(r => r.RelicId == reference.ContentId);
-                            if (!found) throw Error(whereEffect, "当前包找不到引用 " + Value(reference.ContentId) + "（" + expected + "）。");
-                        }
-                        else if (action.Content != null)
-                            throw Error(whereEffect, kind + " 不接受内容引用 " + Value(action.Content.ContentId) + "。");
-
-                        if (kind is "pay_gold" or "lose_hp")
-                        {
-                            if (reward != 0)
-                                throw Error(whereEffect, $"代价 {kind} {action.Amount} 排在第 {reward} 个奖励之后；请把代价放在所有奖励前。");
-                            if (kind == "pay_gold") payment += action.Amount;
-                        }
-                        else if (reward == 0) reward = i + 1;
+                        Id(at, "所需遗物 ID", option.RequiredRelicId);
+                        if (!Relics.Any(r => r != null && r.RelicId == option.RequiredRelicId))
+                            throw Error(at, "当前包找不到所需遗物 " + Value(option.RequiredRelicId) + "。");
                     }
-                    if (option.RequiredGold < payment)
-                        throw Error(at, $"金币门槛 {option.RequiredGold} 不能覆盖总支付 {payment}。");
+
+                    int basePayment = ValidateEventEffects(at, option.Effects, false, out bool baseHasReward);
+                    var outcomes = option.Outcomes ?? new List<EventOutcomeDefinition>();
+                    if (outcomes.Count > 8)
+                        throw Error(at, $"概率分支数量为 {outcomes.Count}，最多 8 条。");
+
+                    if (outcomes.Count == 0)
+                    {
+                        if (option.EndEvent && !string.IsNullOrEmpty(option.NextPageId))
+                            throw Error(at, "已勾选结束事件，请清空跳转目标 " + Value(option.NextPageId) + "。");
+                        if (!option.EndEvent) Id(at, "跳转目标", option.NextPageId);
+                        if (option.RequiredGold < basePayment)
+                            throw Error(at, $"金币门槛 {option.RequiredGold} 不能覆盖总支付 {basePayment}。");
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(option.NextPageId))
+                            throw Error(at, "已配置概率分支，请清空选项级跳转目标 " + Value(option.NextPageId) + "（跳转由各分支决定）。");
+                        var outcomeIds = new HashSet<string>(StringComparer.Ordinal);
+                        int maxOutcomePayment = 0;
+                        for (int k = 0; k < outcomes.Count; k++)
+                        {
+                            var outcome = outcomes[k];
+                            if (outcome == null) throw Error(at + $" / 第 {k + 1} 个概率分支", "内容为空。");
+                            string whereOutcome = at + " / 分支 " + Value(outcome.OutcomeId);
+                            Id(whereOutcome, "分支 ID", outcome.OutcomeId);
+                            if (!outcomeIds.Add(outcome.OutcomeId)) throw Error(whereOutcome, "分支 ID 重复。");
+                            if (outcome.Weight is < 1 or > 1000)
+                                throw Error(whereOutcome, $"权重 {outcome.Weight} 无效，应为 1–1000。");
+                            if (outcome.EndEvent && !string.IsNullOrEmpty(outcome.NextPageId))
+                                throw Error(whereOutcome, "已勾选结束事件，请清空分支跳转目标 " + Value(outcome.NextPageId) + "。");
+                            if (!outcome.EndEvent) Id(whereOutcome, "分支跳转目标", outcome.NextPageId);
+                            int outPayment = ValidateEventEffects(whereOutcome, outcome.Effects, baseHasReward, out _);
+                            if (outPayment > maxOutcomePayment) maxOutcomePayment = outPayment;
+                        }
+                        if (option.RequiredGold < basePayment + maxOutcomePayment)
+                            throw Error(at, $"金币门槛 {option.RequiredGold} 不能覆盖最大可能支付 {basePayment + maxOutcomePayment}。");
+                    }
                 }
             }
 
             Id(whereEvent, "起始页 ID", ev.InitialPageId);
             if (!pages.ContainsKey(ev.InitialPageId))
                 throw Error(whereEvent, "找不到起始页 " + Value(ev.InitialPageId) + "。");
+            IEnumerable<(string FromOption, string Target)> OutgoingTargets(EventPageDefinition page)
+            {
+                foreach (var option in page.Options)
+                {
+                    if (option.Outcomes != null && option.Outcomes.Count > 0)
+                    {
+                        foreach (var outcome in option.Outcomes.Where(oc => !oc.EndEvent))
+                            yield return (option.OptionId + "/" + outcome.OutcomeId, outcome.NextPageId);
+                    }
+                    else if (!option.EndEvent)
+                    {
+                        yield return (option.OptionId, option.NextPageId);
+                    }
+                }
+            }
+            bool IsFreeSafeOption(EventOptionDefinition o)
+            {
+                if (o.RequiredGold != 0 || o.MinHp != 0 || o.MaxHpPercent != null || !string.IsNullOrEmpty(o.RequiredRelicId))
+                    return false;
+                if (o.Effects.Any(a => a.Kind is "pay_gold" or "lose_hp" or "lose_max_hp")) return false;
+                if (o.Outcomes != null && o.Outcomes.Any(oc => oc.Effects.Any(a => a.Kind is "pay_gold" or "lose_hp" or "lose_max_hp")))
+                    return false;
+                return true;
+            }
             foreach (var page in ev.Pages)
             {
-                foreach (var option in page.Options.Where(o => !o.EndEvent))
-                    if (!pages.ContainsKey(option.NextPageId))
-                        throw Error(OptionAt(page.PageId, option.OptionId), "找不到跳转目标 " + Value(option.NextPageId) + "。");
-                if (!page.IsEnd && !page.Options.Any(o => o.RequiredGold == 0 && o.Effects.All(a => a.Kind is not ("pay_gold" or "lose_hp"))))
+                foreach (var (fromOpt, target) in OutgoingTargets(page))
+                    if (!pages.ContainsKey(target))
+                        throw Error(OptionAt(page.PageId, fromOpt), "找不到跳转目标 " + Value(target) + "。");
+                if (!page.IsEnd && !page.Options.Any(IsFreeSafeOption))
                 {
                     var locks = page.Options.Select(o => Value(o.OptionId) + $"（金币门槛 {o.RequiredGold}" +
+                        (o.MinHp > 0 ? $"，最低生命 {o.MinHp}" : "") +
+                        (o.MaxHpPercent != null ? $"，生命上限 {o.MaxHpPercent}%" : "") +
+                        (!string.IsNullOrEmpty(o.RequiredRelicId) ? $"，需遗物 {o.RequiredRelicId}" : "") +
                         string.Concat(o.Effects.Where(a => a.Kind is "pay_gold" or "lose_hp").Select(a => $"，{a.Kind} {a.Amount}")) + "）");
-                    throw Error(PageAt(page.PageId), "没有免费选项；至少一个选项须零金币门槛、不付金币、不扣生命。当前：" + string.Join("、", locks) + "。");
+                    throw Error(PageAt(page.PageId), "没有免费选项；至少一个选项须无条件限制、不付金币、不扣生命。当前：" + string.Join("、", locks) + "。");
                 }
             }
 
@@ -385,12 +562,12 @@ public sealed class ContentPackage
             {
                 if (!visited.Add(id)) return;
                 visiting.Add(id); path.Add(id);
-                foreach (var option in pages[id].Options.Where(o => !o.EndEvent))
+                foreach (var (fromOpt, target) in OutgoingTargets(pages[id]))
                 {
-                    if (visiting.Contains(option.NextPageId))
-                        throw Error(OptionAt(id, option.OptionId), "跳转到 " + Value(option.NextPageId) + " 形成回环：" +
-                            string.Join(" → ", path.SkipWhile(p => p != option.NextPageId).Append(option.NextPageId).Select(Value)) + "。");
-                    Visit(option.NextPageId);
+                    if (visiting.Contains(target))
+                        throw Error(OptionAt(id, fromOpt), "跳转到 " + Value(target) + " 形成回环：" +
+                            string.Join(" → ", path.SkipWhile(p => p != target).Append(target).Select(Value)) + "。");
+                    Visit(target);
                 }
                 visiting.Remove(id); path.RemoveAt(path.Count - 1);
             }
@@ -409,16 +586,21 @@ public sealed class ContentPackage
         {
             if (action == null || !allowed.Contains(action.Kind)) throw new ArgumentException("Unsupported action in this context.");
             if (action.Amount is < 1 or > 999) throw new ArgumentException("Action amount must be 1–999.");
-            if (action.Kind is "grant_card" or "grant_relic")
+            if (action.Kind is "grant_card" or "grant_relic" or "grant_potion")
             {
                 var reference = action.Content;
                 if (reference == null || reference.PackageId != PackageId)
                     throw new ArgumentException("Only same-package references are supported.");
                 RequireId(reference.ContentId);
-                string expected = action.Kind == "grant_card" ? "card" : "relic";
+                string expected = action.Kind == "grant_card" ? "card" : action.Kind == "grant_relic" ? "relic" : "potion";
                 if (reference.Kind != expected || action.Amount != 1)
                     throw new ArgumentException("Reward type mismatch or unsupported reward count.");
-                bool found = expected == "card" ? Cards.Any(c => c.CardId == reference.ContentId) : Relics.Any(r => r != null && r.RelicId == reference.ContentId);
+                bool found = expected switch
+                {
+                    "card" => Cards.Any(c => c.CardId == reference.ContentId),
+                    "relic" => Relics.Any(r => r != null && r.RelicId == reference.ContentId),
+                    _ => Potions.Any(p => p != null && p.PotionId == reference.ContentId)
+                };
                 if (!found) throw new ArgumentException("Missing referenced content: " + reference.ContentId);
             }
             else if (action.Content != null) throw new ArgumentException("Only content rewards accept references.");
@@ -673,6 +855,9 @@ public sealed class RelicRuleDefinition
 {
     public string Trigger { get; set; } = "combat_start";
     public int? HealthPercentAtMost { get; set; }
+    public int? HealthPercentAtLeast { get; set; }
+    public int? TriggerEveryNTurns { get; set; }
+    public int? MaxTriggersPerCombat { get; set; }
     public bool OncePerCombat { get; set; }
     public List<ContentAction> Effects { get; set; } = new();
 }
@@ -695,15 +880,29 @@ public sealed class EventPageDefinition
     public List<EventOptionDefinition> Options { get; set; } = new();
 }
 
+public sealed class EventOutcomeDefinition
+{
+    public string OutcomeId { get; set; } = "outcome_a";
+    public string Label { get; set; } = "";
+    public int Weight { get; set; } = 1;
+    public bool EndEvent { get; set; } = true;
+    public string NextPageId { get; set; } = "";
+    public List<ContentAction> Effects { get; set; } = new();
+}
+
 public sealed class EventOptionDefinition
 {
     public string OptionId { get; set; } = "leave";
     public string Title { get; set; } = "离开";
     public string Description { get; set; } = "";
     public int RequiredGold { get; set; }
+    public int MinHp { get; set; }
+    public int? MaxHpPercent { get; set; }
+    public string? RequiredRelicId { get; set; }
     public bool EndEvent { get; set; } = true;
     public string NextPageId { get; set; } = "";
     public List<ContentAction> Effects { get; set; } = new();
+    public List<EventOutcomeDefinition> Outcomes { get; set; } = new();
 }
 
 public sealed class EffectCondition
@@ -739,4 +938,17 @@ public sealed class StartingCardDefinition
 {
     public string CardId { get; set; } = "";
     public int Count { get; set; } = 1;
+}
+
+public sealed class PotionDefinition
+{
+    public string PotionId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Rarity { get; set; } = "Common";
+    public string Usage { get; set; } = "CombatOnly";
+    public string Target { get; set; } = "Self";
+    public string Pool { get; set; } = "SharedPotionPool";
+    public List<ContentAction> Effects { get; set; } = new();
+    public string? CustomArtAssetId { get; set; }
 }

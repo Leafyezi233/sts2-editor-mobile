@@ -5,6 +5,7 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Events;
+using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Models.Relics;
 
 namespace Sts2ContentRuntime;
@@ -117,6 +118,54 @@ internal static class EventPortraitCustomArtPatch
     {
         if (__instance is not DefinedEvent ev) return;
         var tex = ContentAssetLoader.LoadTexture(ev.Definition.CustomArtAssetId);
+        if (tex != null) __result = tex;
+    }
+}
+
+[HarmonyPatch]
+internal static class PotionPackedImageFallback
+{
+    static MethodBase TargetMethod() => AccessTools.PropertyGetter(typeof(PotionModel), "PackedImagePath");
+    [HarmonyPrefix] static bool Prefix(PotionModel __instance, ref string __result)
+    {
+        if (__instance is not DefinedPotion) return true;
+        __result = (string)AccessTools.PropertyGetter(typeof(PotionModel), "PackedImagePath").Invoke(ModelDb.Potion<PoisonPotion>(), null)!;
+        return false;
+    }
+}
+
+[HarmonyPatch]
+internal static class PotionPackedOutlineFallback
+{
+    static MethodBase TargetMethod() => AccessTools.PropertyGetter(typeof(PotionModel), "PackedOutlinePath");
+    [HarmonyPrefix] static bool Prefix(PotionModel __instance, ref string __result)
+    {
+        if (__instance is not DefinedPotion) return true;
+        __result = (string)AccessTools.PropertyGetter(typeof(PotionModel), "PackedOutlinePath").Invoke(ModelDb.Potion<PoisonPotion>(), null)!;
+        return false;
+    }
+}
+
+[HarmonyPatch]
+internal static class PotionImageCustomArtPatch
+{
+    static MethodBase TargetMethod() => AccessTools.PropertyGetter(typeof(PotionModel), "Image");
+    [HarmonyPostfix] static void Postfix(PotionModel __instance, ref Texture2D __result)
+    {
+        if (__instance is not DefinedPotion potion) return;
+        var tex = ContentAssetLoader.LoadTexture(potion.Definition.CustomArtAssetId);
+        if (tex != null) __result = tex;
+    }
+}
+
+[HarmonyPatch]
+internal static class PotionLargeImageCustomArtPatch
+{
+    static MethodBase TargetMethod() => AccessTools.PropertyGetter(typeof(PotionModel), "LargeImage");
+    [HarmonyPostfix] static void Postfix(PotionModel __instance, ref Texture2D __result)
+    {
+        if (__instance is not DefinedPotion potion) return;
+        var tex = ContentAssetLoader.LoadTexture(potion.Definition.CustomArtAssetId);
         if (tex != null) __result = tex;
     }
 }

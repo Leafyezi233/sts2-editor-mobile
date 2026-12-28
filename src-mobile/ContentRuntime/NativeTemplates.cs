@@ -17,4 +17,7 @@ internal static class NativeTemplates
 
     internal static bool IsSharedRelicPool(RelicPoolModel pool) =>
         NativeTemplateSelector.IsSharedRelicPool(Game, pool);
+
+    internal static bool IsSharedPotionPool(PotionPoolModel pool) =>
+        NativeTemplateSelector.IsSharedPotionPool(Game, pool);
 }

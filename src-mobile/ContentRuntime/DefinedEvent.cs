@@ -1,3 +1,4 @@
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.HoverTips;
@@ -30,12 +31,28 @@ public abstract class DefinedEvent : EventModel
         if (Page(Definition.InitialPageId).IsEnd) SetEventFinished(InitialDescription);
         return Task.CompletedTask;
     }
+    private static bool CanChoose(Player? owner, EventOptionDefinition option)
+    {
+        if (owner is null) return false;
+        if (owner.Gold < option.RequiredGold) return false;
+        if (option.MinHp > 0 && owner.Creature.CurrentHp < option.MinHp) return false;
+        if (option.MaxHpPercent is int maxPct &&
+            owner.Creature.CurrentHp * 100m > owner.Creature.MaxHp * (decimal)maxPct) return false;
+        if (!string.IsNullOrEmpty(option.RequiredRelicId) &&
+            !owner.Relics.OfType<DefinedRelic>().Any(r => r.ContentId == option.RequiredRelicId)) return false;
+        return true;
+    }
+    private int RollOutcomeIndex(int totalWeight)
+    {
+        if (totalWeight <= 1) return 0;
+        return Rng != null ? Rng.NextInt(totalWeight) : Random.Shared.Next(totalWeight);
+    }
     private IReadOnlyList<EventOption> Options(EventPageDefinition page) => page.Options.Select(option =>
     {
         string key = "option." + page.PageId + "." + option.OptionId;
         var owner = Owner;
         // The native constructor treats a null callback as a locked option.
-        Func<Task>? chosen = owner is not null && owner.Gold >= option.RequiredGold ? () => Choose(page, option) : null;
+        Func<Task>? chosen = CanChoose(owner, option) ? () => Choose(page, option) : null;
         return new EventOption(this, chosen, Text(key + ".title"), Text(key + ".description"), Id.Entry + ".content." + key, Array.Empty<IHoverTip>());
     }).ToArray();
     private async Task Choose(EventPageDefinition page, EventOptionDefinition option)
@@ -43,7 +60,7 @@ public abstract class DefinedEvent : EventModel
         // Stale callbacks, double taps, and an earlier partial failure may not replay rewards.
         var owner = Owner;
         if (owner is null || _busy || _failed || _page != page.PageId) return;
-        if (owner.Gold < option.RequiredGold) { SetEventState(Text("page." + page.PageId), Options(page)); return; }
+        if (!CanChoose(owner, option)) { SetEventState(Text("page." + page.PageId), Options(page)); return; }
         _busy = true;
         try
         {
@@ -52,8 +69,24 @@ public abstract class DefinedEvent : EventModel
                 await ContentActions.Execute(action, owner, this, new ThrowingPlayerChoiceContext());
                 if (owner.Creature.CurrentHp <= 0) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
             }
-            if (option.EndEvent) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
-            var next = Page(option.NextPageId); _page = next.PageId;
+
+            bool endEvent = option.EndEvent;
+            string nextPageId = option.NextPageId;
+            if (option.Outcomes != null && option.Outcomes.Count > 0)
+            {
+                int totalWeight = option.Outcomes.Sum(o => o.Weight);
+                var picked = ContentPackage.PickOutcome(option.Outcomes, RollOutcomeIndex(totalWeight));
+                foreach (var action in picked.Effects)
+                {
+                    await ContentActions.Execute(action, owner, this, new ThrowingPlayerChoiceContext());
+                    if (owner.Creature.CurrentHp <= 0) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
+                }
+                endEvent = picked.EndEvent;
+                nextPageId = picked.NextPageId;
+            }
+
+            if (endEvent) { _page = null; SetEventFinished(Text("page." + page.PageId)); return; }
+            var next = Page(nextPageId); _page = next.PageId;
             if (next.IsEnd) SetEventFinished(Text("page." + next.PageId));
             else SetEventState(Text("page." + next.PageId), Options(next));
         }
@@ -76,7 +109,17 @@ public abstract class DefinedEvent : EventModel
             {
                 string key = Id.Entry + ".content.option." + page.PageId + "." + option.OptionId;
                 entries[key + ".title"] = option.Title;
-                entries[key + ".description"] = option.Description + (option.RequiredGold > 0 ? "（需要金币 " + option.RequiredGold + "）" : "");
+                var hints = new List<string>();
+                if (option.RequiredGold > 0) hints.Add("需要金币 " + option.RequiredGold);
+                if (option.MinHp > 0) hints.Add("需要生命 ≥ " + option.MinHp);
+                if (option.MaxHpPercent is int maxPct) hints.Add("需要生命 ≤ " + maxPct + "%");
+                if (!string.IsNullOrEmpty(option.RequiredRelicId))
+                {
+                    var relicTitle = PackageData.Current.Relics.FirstOrDefault(r => r.RelicId == option.RequiredRelicId)?.Title ?? option.RequiredRelicId;
+                    hints.Add("需要持有遗物：" + relicTitle);
+                }
+                string suffix = hints.Count > 0 ? "（" + string.Join("；", hints) + "）" : "";
+                entries[key + ".description"] = option.Description + suffix;
             }
         }
         LocManager.Instance.GetTable("events")?.MergeWith(entries);

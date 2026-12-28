@@ -48,7 +48,7 @@ try
     var b = store.New();
     var a0 = a.Snapshot();
     var b0 = b.Snapshot();
-    Check(a0.PackageId != b0.PackageId && a0.SchemaVersion == 4 && a0.Name == "新建内容包", "stable Chinese schema 4 defaults");
+    Check(a0.PackageId != b0.PackageId && a0.SchemaVersion == ContentPackage.CurrentSchemaVersion && a0.Name == "新建内容包", "stable Chinese schema 5 defaults");
     Check(store.List().Count == 0, "new sessions are not yet persisted");
     a.Save(a0);
     Check(store.Open(a0.PackageId).Snapshot().Cards.Count == 0, "empty draft can be reopened");
@@ -108,7 +108,7 @@ try
     File.WriteAllBytes(legacyPath, Encoding.UTF8.GetPreamble().Concat(JsonSerializer.SerializeToUtf8Bytes(legacyV1)).ToArray());
     var legacyBytes = File.ReadAllBytes(legacyPath);
     Check(store.MigrateLegacy() == "con" && File.Exists(PathFor("con")), "v1 reservation-safe path without changing ID");
-    Check(store.Open("con").Snapshot().SchemaVersion == 4 && store.Open("con").Snapshot().CardIdentity(legacyV1.Cards[0]) == "con:same_local_id", "v1 identity retained");
+    Check(store.Open("con").Snapshot().SchemaVersion == ContentPackage.CurrentSchemaVersion && store.Open("con").Snapshot().CardIdentity(legacyV1.Cards[0]) == "con:same_local_id", "v1 identity retained");
     var changed = store.Open("con");
     var newLegacy = changed.Snapshot();
     newLegacy.Name = "已编辑";
@@ -119,7 +119,7 @@ try
     var legacyV2 = new ContentPackage { SchemaVersion = 2, PackageId = "aux", Name = "旧事件包", Events = new() { Event("旧事件") } };
     File.WriteAllBytes(legacyPath, JsonSerializer.SerializeToUtf8Bytes(legacyV2));
     Check(store.MigrateLegacy() == "aux" && store.Open("aux").Snapshot().Events.Single().Title == "旧事件" &&
-        store.Open("aux").Snapshot().SchemaVersion == 4, "v2 event-only migration");
+        store.Open("aux").Snapshot().SchemaVersion == ContentPackage.CurrentSchemaVersion, "v2 event-only migration");
     File.WriteAllText(legacyPath, "{broken");
     Reject<InvalidDataException>(() => store.MigrateLegacy());
     Check(store.Open("aux").Snapshot().Cards.Count == 0 && store.List().All(x => x.Error == null), "invalid legacy file does not block independent packages");

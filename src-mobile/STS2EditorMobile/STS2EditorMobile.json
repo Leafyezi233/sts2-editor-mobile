@@ -1,9 +1,9 @@
 {
 "id": "STS2EditorMobile",
 "name": "STS2 Editor Mobile",
-"version": "0.0.1",
+"version": "0.2.0",
 "author": "workbuddy-ai",
-"description": "Mobile-friendly content editor for Slay the Spire 2 (clean-room implementation).",
+"description": "Mobile-friendly in-game content editor for Slay the Spire 2 (Schema 6: cards, relics, events, characters, potions).",
 "dependencies": [],
 "has_pck": false,
 "has_dll": true,

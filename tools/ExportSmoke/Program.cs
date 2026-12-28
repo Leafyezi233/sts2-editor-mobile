@@ -158,4 +158,128 @@ foreach (var mutatePkg in new Action<ContentPackage>[]
     Check(fails, "invalid asset metadata or schema constraint rejected");
 }
 
+// Phase 2A (Schema 5): Random Events 2.0 (weighted outcomes + conditions) & Enhanced Relics 2.0
+{
+    var v5 = new ContentPackage
+    {
+        SchemaVersion = 5,
+        PackageId = "phase2_smoke",
+        Name = "Phase 2A 随机事件与遗物测试",
+        Relics = new()
+        {
+            RelicExample.CreatePreset("tempo_watch", "every_3_turns_energy"),
+            RelicExample.CreatePreset("cracked_marble", "combat_start_vuln_all"),
+            RelicExample.CreatePreset("ember_hourglass", "turn_start_damage_all"),
+            RelicExample.CreatePreset("last_stand_charm", "low_hp_shield")
+        },
+        Events = new() { EventExample.CreateRandom("mist_shrine") }
+    };
+    // Add an option gated by a same-package relic
+    v5.Events[0].Pages[0].Options.Add(new EventOptionDefinition
+    {
+        OptionId = "relic_echo",
+        Title = "共鸣怀表",
+        Description = "持有节拍怀表时可触发，获得 30 金币。",
+        RequiredRelicId = "tempo_watch",
+        EndEvent = true,
+        Effects = new() { new() { Kind = "gold", Amount = 30 } }
+    });
+    v5.Validate();
+
+    // Verify PickOutcome weighted distribution boundaries
+    var prayOutcomes = v5.Events[0].Pages[0].Options[0].Outcomes;
+    Check(ContentPackage.PickOutcome(prayOutcomes, 0).OutcomeId == "blessing", "weighted roll 0 picks blessing (70%)");
+    Check(ContentPackage.PickOutcome(prayOutcomes, 69).OutcomeId == "blessing", "weighted roll 69 picks blessing");
+    Check(ContentPackage.PickOutcome(prayOutcomes, 70).OutcomeId == "backfire", "weighted roll 70 picks backfire (30%)");
+    Check(ContentPackage.PickOutcome(prayOutcomes, 99).OutcomeId == "backfire", "weighted roll 99 picks backfire");
+
+    // Verify flow summary formatting
+    string flow = EventExample.SummarizeFlow(v5.Events[0]);
+    Check(flow.Contains("70%") && flow.Contains("30%") && flow.Contains("遗物:tempo_watch"), "event flow summary lists weights and relic condition");
+
+    // Verify export roundtrip preserves Schema 5 fields
+    using var v5Dll = AssemblyDefinition.ReadAssembly(new MemoryStream(PackageExporter.BuildAssembly(v5, template)));
+    var v5Json = (EmbeddedResource)v5Dll.MainModule.Resources.Single(r => r.Name == "content.json");
+    var restored5 = System.Text.Json.JsonSerializer.Deserialize<ContentPackage>(v5Json.GetResourceData())!;
+    Check(restored5.SchemaVersion == 5 &&
+        restored5.Events[0].Pages[0].Options[0].Outcomes.Count == 2 &&
+        restored5.Events[0].Pages[0].Options[1].MaxHpPercent == 50 &&
+        restored5.Relics[0].Rules[0].TriggerEveryNTurns == 3 &&
+        restored5.Relics[1].Rules[0].Effects[0].Kind == "vulnerable_all" &&
+        restored5.Relics[2].Rules[0].Effects[0].Kind == "damage_all",
+        "schema 5 random event & enhanced relic roundtrip");
+
+    // Verify Schema 4 rejects Schema 5 features
+    foreach (var badMutation in new Action<ContentPackage>[]
+    {
+        p => { p.SchemaVersion = 4; p.Relics.Add(RelicExample.CreatePreset("r_bad", "every_3_turns_energy")); },
+        p => { p.SchemaVersion = 4; p.Relics.Add(RelicExample.CreatePreset("r_bad2", "combat_start_vuln_all")); },
+        p => { p.SchemaVersion = 4; p.Events.Add(EventExample.CreateRandom("e_bad")); },
+        p => { p.SchemaVersion = 5; var ev = EventExample.CreateRandom("e_cycle"); ev.Pages[1].IsEnd = false; ev.Pages[1].Options.Add(new EventOptionDefinition { OptionId = "loop", Title = "回环", EndEvent = false, NextPageId = "start" }); p.Events.Add(ev); },
+        p => { p.SchemaVersion = 5; var ev = EventExample.CreateRandom("e_bad_relic"); ev.Pages[0].Options[0].RequiredRelicId = "missing_relic"; p.Events.Add(ev); },
+        p => { p.SchemaVersion = 5; var r = RelicExample.CreatePreset("r_bad_range", "low_hp_shield"); r.Rules[0].HealthPercentAtLeast = 80; r.Rules[0].HealthPercentAtMost = 50; p.Relics.Add(r); }
+    })
+    {
+        var bad = Make("bad_v5");
+        badMutation(bad);
+        bool fails = false;
+        try { bad.Validate(); } catch (ArgumentException) { fails = true; }
+        Check(fails, "invalid schema 5 event/relic constraint rejected");
+    }
+}
+
+// Phase 2B (Schema 6): Custom Potions, gain_max_hp/lose_max_hp, and event/relic grant_potion
+{
+    var v6 = new ContentPackage
+    {
+        SchemaVersion = 6,
+        PackageId = "phase2b_potions",
+        Name = "Phase 2B 药水与最大生命测试",
+        Potions = new()
+        {
+            PotionExample.CreatePreset("strength_brew", "strength_brew"),
+            PotionExample.CreatePreset("fire_flask", "fire_flask"),
+            PotionExample.CreatePreset("venom_mist", "venom_mist"),
+            PotionExample.CreatePreset("vitality_elixir", "vitality_elixir")
+        },
+        Events = new() { EventExample.CreateRandom("shrine_potion") }
+    };
+    v6.Events[0].Pages[0].Options.Add(new EventOptionDefinition
+    {
+        OptionId = "take_elixir",
+        Title = "收取圣水（失去 2 最大生命）",
+        Description = "减少 2 点最大生命，获得复苏圣水。",
+        EndEvent = true,
+        Effects = new()
+        {
+            new() { Kind = "lose_max_hp", Amount = 2 },
+            new() { Kind = "grant_potion", Amount = 1, Content = new ContentReference { PackageId = "phase2b_potions", Kind = "potion", ContentId = "vitality_elixir" } }
+        }
+    });
+    v6.Validate();
+
+    using var v6Dll = AssemblyDefinition.ReadAssembly(new MemoryStream(PackageExporter.BuildAssembly(v6, template)));
+    Check(v6Dll.MainModule.Types.Count(t => t.Namespace.EndsWith(".Potions")) == 4, "exported DLL contains 4 concrete DefinedPotion types");
+    var v6Json = (EmbeddedResource)v6Dll.MainModule.Resources.Single(r => r.Name == "content.json");
+    var restored6 = System.Text.Json.JsonSerializer.Deserialize<ContentPackage>(v6Json.GetResourceData())!;
+    Check(restored6.SchemaVersion == 6 && restored6.Potions.Count == 4 &&
+        restored6.Potions[3].Usage == "AnyTime" && restored6.Potions[3].Effects[1].Kind == "gain_max_hp",
+        "schema 6 custom potions roundtrip");
+
+    // Reject Schema 5 potions, AnyTime non-Self potion, and missing grant_potion reference
+    foreach (var badMut in new Action<ContentPackage>[]
+    {
+        p => { p.SchemaVersion = 5; p.Potions.Add(PotionExample.CreatePreset("p1", "strength_brew")); },
+        p => { p.SchemaVersion = 6; var po = PotionExample.CreatePreset("p2", "fire_flask"); po.Usage = "AnyTime"; p.Potions.Add(po); },
+        p => { p.SchemaVersion = 6; var ev = EventExample.Create("e1"); ev.Pages[0].Options[1].Effects.Add(new ContentAction { Kind = "grant_potion", Amount = 1, Content = new ContentReference { PackageId = p.PackageId, Kind = "potion", ContentId = "missing_pot" } }); p.Events.Add(ev); }
+    })
+    {
+        var bad = Make("bad_v6");
+        badMut(bad);
+        bool fails = false;
+        try { bad.Validate(); } catch (ArgumentException) { fails = true; }
+        Check(fails, "invalid schema 6 potion constraint rejected");
+    }
+}
+
 Console.WriteLine("Structural checks only; no game or Godot loaded.");

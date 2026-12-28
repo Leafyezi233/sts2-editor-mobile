@@ -39,6 +39,9 @@ public partial class Smoke : Node
             if (Phase == "seed") await Seed();
             else if (Phase == "reopen") await Reopen();
             else if (Phase == "phase1_mobile") await Phase1Mobile();
+            else if (Phase == "phase2_events_relics") await Phase2EventsRelics();
+            else if (Phase == "phase2c_productivity") await Phase2CProductivity();
+            else if (Phase == "phase2b_potions") await Phase2BPotions();
             else throw new InvalidOperationException("Unexpected test phase " + Phase);
             if (Phase == "reopen") await Press("返回");
             await Press("返回");
@@ -516,6 +519,141 @@ public partial class Smoke : Node
         // Clean return to hub
         await Press("返回内容包");
         await Press(Buttons().Single(b => b.Text is "返回" or "返回 / 关闭").Text);
+    }
+
+    private async Task Phase2EventsRelics()
+    {
+        await Press("新建内容包 · 事件 / 角色 / 遗物 / 卡牌");
+        Field("包名").Text = "Phase 2A 移动端事件与遗物测试包";
+
+        // 1) Create a weighted random event via new_random_event
+        await Press(Buttons().Single(b => b.Name == "new_random_event"));
+        var flow = Descendants(Top()).OfType<Label>().Single(l => l.Name == "event_flow_summary");
+        Check(flow.Text.Contains("70%") && flow.Text.Contains("30%") && flow.Text.Contains("生命≤50%"),
+            "Phase 2A event flow summary missing probabilities/condition: " + flow.Text);
+        await Press("保存此事件到草稿");
+        Check(Labels().Any(l => l.Text.Contains("已保存至草稿")), "Phase 2A random event save failed");
+
+        // 2) Create an enhanced relic using one-tap preset (every 3 turns +1 energy)
+        await Press(Buttons().Single(b => b.Name == "new_relic"));
+        await Press(Buttons().Single(b => b.Name == "relic_preset_energy"));
+        await Press("保存此遗物到草稿");
+        Check(Labels().Any(l => l.Text.Contains("已保存至草稿")), "Phase 2A enhanced relic save failed");
+
+        // 3) Export standalone Mod ZIP containing both Schema 5 random event and enhanced relic
+        await Press("保存并导出独立 MOD ZIP（含当前表单）");
+        var exportedNotice = Labels().FirstOrDefault(l => l.Text.Contains("独立 MOD 已导出："));
+        Check(exportedNotice != null, "Phase 2A export did not succeed: " + string.Join(" | ", Labels().Select(l => l.Text).Take(5)));
+
+        string zipPath = exportedNotice.Text.Split("独立 MOD 已导出：", 2)[1].Split('\n', 2)[0].Trim();
+        Check(File.Exists(zipPath), "Phase 2A exported ZIP missing at " + zipPath);
+        using var zip = ZipFile.OpenRead(zipPath);
+        var dllEntry = zip.Entries.Single(e => e.FullName.EndsWith(".dll"));
+        using var dllMs = new MemoryStream();
+        using (var s = dllEntry.Open()) s.CopyTo(dllMs);
+        dllMs.Position = 0;
+        using var asm = Mono.Cecil.AssemblyDefinition.ReadAssembly(dllMs);
+        var jsonRes = asm.MainModule.Resources.OfType<Mono.Cecil.EmbeddedResource>().Single(r => r.Name == "content.json");
+        var pkg = JsonSerializer.Deserialize<ContentPackage>(jsonRes.GetResourceData())!;
+        Check(pkg.SchemaVersion == ContentPackage.CurrentSchemaVersion && pkg.Events.Count == 1 && pkg.Events[0].Pages[0].Options[0].Outcomes.Count == 2 &&
+            pkg.Relics.Count == 1 && pkg.Relics[0].Rules[0].TriggerEveryNTurns == 3,
+            "Phase 2A exported content.json verification failed");
+
+        await Press("返回我的内容包");
+    }
+
+    private async Task Phase2CProductivity()
+    {
+        await Press("新建内容包 · 事件 / 角色 / 遗物 / 卡牌");
+        Field("包名").Text = "Phase 2C 效率增强测试包";
+
+        // 1) Create random event, save, reopen, duplicate, save copy, then delete copy
+        await Press(Buttons().Single(b => b.Name == "new_random_event"));
+        await Press("保存此事件到草稿");
+        var evBtn = Buttons().Single(b => b.Name.ToString().StartsWith("edit_event_"));
+        await Press(evBtn);
+        await Press(Buttons().Single(b => b.Name == "duplicate_event"));
+        await Press("保存此事件到草稿");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_event_")) == 2, "Duplicating event should result in 2 events");
+        await Press(Buttons().Last(b => b.Name.ToString().StartsWith("edit_event_")));
+        await Press(Buttons().Single(b => b.Name == "delete_event"));
+        await Press("确认删除");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_event_")) == 1, "Deleting duplicated event should leave 1 event");
+
+        // 2) Create relic via preset, save, reopen, duplicate, save copy
+        await Press(Buttons().Single(b => b.Name == "new_relic"));
+        await Press(Buttons().Single(b => b.Name == "relic_preset_energy"));
+        await Press("保存此遗物到草稿");
+        await Press(Buttons().Single(b => b.Name.ToString().StartsWith("edit_relic_")));
+        await Press(Buttons().Single(b => b.Name == "duplicate_relic"));
+        await Press("保存此遗物到草稿");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_relic_")) == 2, "Duplicating relic should result in 2 relics");
+
+        // 3) Create card via one-tap preset (AOE + Vulnerable), verify preview, save, return
+        await Press("新建卡牌");
+        await Press(Buttons().Single(b => b.Name == "card_preset_aoe_vuln"));
+        var preview = Descendants(Top()).OfType<Label>().Single(l => l.Name == "card_description_preview");
+        Check(preview.Text.Contains("对所有敌人造成") && preview.Text.Contains("易伤"), "Card preset did not populate AOE + vulnerable preview: " + preview.Text);
+        await Press("保存当前卡到草稿");
+        await Press("返回内容包");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_card_")) == 1, "Card preset save did not appear in package list");
+
+        // 4) Run one-tap pre-check & JSON backup export
+        await Press(Buttons().Single(b => b.Name == "validate_package_btn"));
+        Check(Labels().Any(l => l.Text.Contains("预检通过：1 事件（1 含概率分支）· 2 遗物（2 含回合计数）")),
+            "Pre-check summary mismatch: " + string.Join(" | ", Labels().Select(l => l.Text).Take(5)));
+
+        await Press(Buttons().Single(b => b.Name == "export_json_backup_btn"));
+        var backupLabel = Labels().FirstOrDefault(l => l.Text.Contains("已导出 JSON 备份："));
+        Check(backupLabel != null, "JSON backup export failed");
+        string jsonPath = backupLabel.Text.Split("已导出 JSON 备份：", 2)[1].Trim();
+        Check(File.Exists(jsonPath), "JSON backup file missing at " + jsonPath);
+        var restored = JsonSerializer.Deserialize<ContentPackage>(File.ReadAllText(jsonPath))!;
+        restored.Validate();
+        Check(restored.SchemaVersion == ContentPackage.CurrentSchemaVersion && restored.Events.Count == 1 && restored.Relics.Count == 2 && restored.Cards.Count == 1,
+            "JSON backup roundtrip counts mismatch");
+
+        await Press("返回我的内容包");
+    }
+
+    private async Task Phase2BPotions()
+    {
+        await Press("新建内容包 · 事件 / 角色 / 遗物 / 卡牌");
+        Field("包名").Text = "Phase 2B 自定义药水测试包";
+
+        // 1) Create a potion via one-tap preset (vitality_elixir: AnyTime + heal + gain_max_hp), save
+        await Press(Buttons().Single(b => b.Name == "new_potion"));
+        await Press(Buttons().Single(b => b.Name == "potion_preset_vitality"));
+        await Press("保存此药水到草稿");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_potion_")) == 1, "Potion preset did not save");
+
+        // 2) Duplicate potion, save copy, then delete copy
+        await Press(Buttons().Single(b => b.Name.ToString().StartsWith("edit_potion_")));
+        await Press(Buttons().Single(b => b.Name == "duplicate_potion"));
+        await Press("保存此药水到草稿");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_potion_")) == 2, "Duplicating potion should result in 2 potions");
+        await Press(Buttons().Last(b => b.Name.ToString().StartsWith("edit_potion_")));
+        await Press(Buttons().Single(b => b.Name == "delete_potion"));
+        await Press("确认删除");
+        Check(Buttons().Count(b => b.Name.ToString().StartsWith("edit_potion_")) == 1, "Deleting duplicated potion should leave 1 potion");
+
+        // 3) Export standalone Mod ZIP and verify DefinedPotion subclass + Schema 6 JSON inside DLL
+        await Press("保存并导出独立 MOD ZIP（含当前表单）");
+        var exportedNotice = Labels().FirstOrDefault(l => l.Text.Contains("独立 MOD 已导出："));
+        Check(exportedNotice != null, "Phase 2B export failed: " + string.Join(" | ", Labels().Select(l => l.Text).Take(5)));
+        string zipPath = exportedNotice.Text.Split("独立 MOD 已导出：", 2)[1].Split('\n', 2)[0].Trim();
+        using var zip = ZipFile.OpenRead(zipPath);
+        var dllEntry = zip.Entries.Single(e => e.FullName.EndsWith(".dll"));
+        using var dllMs = new MemoryStream();
+        using (var s = dllEntry.Open()) s.CopyTo(dllMs);
+        dllMs.Position = 0;
+        using var asm = Mono.Cecil.AssemblyDefinition.ReadAssembly(dllMs);
+        Check(asm.MainModule.Types.Count(t => t.Namespace.EndsWith(".Potions")) == 1, "Exported DLL missing concrete DefinedPotion type");
+        var jsonRes = asm.MainModule.Resources.OfType<Mono.Cecil.EmbeddedResource>().Single(r => r.Name == "content.json");
+        var pkg = JsonSerializer.Deserialize<ContentPackage>(jsonRes.GetResourceData())!;
+        Check(pkg.SchemaVersion == 6 && pkg.Potions.Count == 1 && pkg.Potions[0].Usage == "AnyTime", "Phase 2B exported Schema 6 JSON mismatch");
+
+        await Press("返回我的内容包");
     }
 
 }

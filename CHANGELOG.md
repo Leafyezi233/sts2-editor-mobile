@@ -353,3 +353,28 @@ producer: trae-cn/deepseek-v4.1-flash-max。仅版本控制与文档，未改任
 - 入库内容：67 个文件、约 1.75 MB，仅 `src-mobile/`（30 文件）与 `tools/`（33 文件）+ 三个文档；已确认不含密钥（`sk-…`/`api_key=`/`Bearer` 扫描无命中）。
 - 未做：未打 tag、未建 release、未设置 LICENSE、未把 `releases/` 下的 ZIP 作为附件上传。
 
+
+## [v0.2.0 — Phase 1 + Phase 2A/2B/2C 收口发布（Schema 4 → 6）] — 2026-12-28
+
+Targets **Windows v0.114.0**（`.NET 9.0` / `GodotSharp 4.5.1` / `0Harmony` / `Mono.Cecil 0.11.6`）。本次收口已完成云端 Godot 4.5.1 Mono 移动端 UI 冒烟与本地 Windows `sts2.dll` 全量编译 + 离线冒烟门禁；**真游戏内战斗/进池/读档与安卓真机交互尚未实测**，不宣称已完成实机玩法验收。
+
+### 新增与改动
+
+- **Phase 1（Schema 4：移动端 UI + 卡牌增强 + 自定义 PNG）**：
+  - 移动端 1.8× 缩放与触控排版适配，卡牌支持目标类型、条件判定、动态描述 `{eff_i:diff()}` 与内嵌 PNG 资源校验。
+- **Phase 2A（Schema 5：随机事件 2.0 + 增强遗物 2.0）**：
+  - 随机事件新增多权重结果分支（`EventOutcomeDefinition`，运行时直连 `Core.Random.Rng.NextInt`）、血量与遗物持有条件（`MinHp` / `MaxHpPercent` / `RequiredRelicId`）、DAG 可达性与免费选项校验、`EventExample.CreateRandom` 与 `EventExample.SummarizeFlow`。
+  - 遗物新增 `Flash()`、原生计数条（`ShowCounter` / `DisplayAmount` / `InvokeDisplayAmountChanged()`）、`TriggerEveryNTurns`、`HealthPercentAtLeast`、`MaxTriggersPerCombat`、5 种战斗动作（`dexterity` / `damage_all` / `weak_all` / `vulnerable_all` / `poison_all`）、非战斗动作（`lose_hp` / `grant_card` / `grant_relic`）与 4 种一键预设。
+- **Phase 2C（移动端编辑器效率工具）**：
+  - 卡牌/遗物/事件/角色/药水全链路支持复制与带引用完整性校验的安全删除；新增 3 种卡牌一键预设、一键包体检（`validate_package_btn`）与 JSON 备份导出（`export_json_backup_btn`）。
+- **Phase 2B（Schema 6：自定义药水 + 最大生命动作）**：
+  - 新增 `DefinedPotion : PotionModel`、`PotionDefinition`、`PotionExample`（4 种预设）、`SharedPotionPool` Harmony 注入（`AllPotions` / `AllPotionIds`）、`PotionModel` 兜底资源（通过 `AccessTools.PropertyGetter` 反射访问 `PoisonPotion` 非 public 路径属性）与自定义 PNG 覆盖（`Image` / `LargeImage`）。
+  - 动作引擎新增 `PotionCmd.TryToProcure`（`grant_potion`）、`CreatureCmd.GainMaxHp` / `LoseMaxHp`（`gain_max_hp` / `lose_max_hp`）以及单体目标 `damage` / `weak` / `vulnerable` / `poison`。
+  - `PackageExporter` 导出独立 Mod DLL 时生成具体 `Sts2ContentRuntime.Potions.*` 子类；`STS2EditorMobile.json` 版本号升级至 `0.2.0`。
+
+### 已验证证据
+
+- 云端 Godot 4.5.1 Mono 无头 UI 验收：7/7 PASS（`phase2b_potions` @ 540px & 1080px、`phase2c_productivity`、`phase2_events_relics`、`phase1_mobile`、`seed`、`reopen`，0 warning / 0 error）。
+- 本地 Windows `sts2.dll` v0.114.0 编译与离线冒烟（`VERIFY_REPORT_PHASE1_COMPLETE.md`、`VERIFY_REPORT_PHASE2.md`、`VERIFY_REPORT_PHASE2B.md`、`VERIFY_REPORT_PHASE2B_FIX.md`）：
+  - `ContentRuntime` 编译 0 警告 0 错误，`STS2EditorMobile` 编译 0 错误（含既有旧文件 35 条 CS8632 可空注解警告），`ContentExport` 编译 0 错误。
+  - `ExportSmoke (Schema 6)`、`DescriptionRoundtripSmoke`（17 PASS）、`DraftAuthoringSmoke`、`AgentSmoke`（16 PASS）、`EventAuthoringSmoke`、`CharacterAuthoringSmoke` 全部 EXIT 0。
